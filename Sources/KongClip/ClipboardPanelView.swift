@@ -111,7 +111,7 @@ struct ClipboardPanelView: View {
     }
 
     private func rowGroup(_ items: [ClipItem]) -> some View {
-        VStack(spacing: PanelMetrics.rowGap) {
+        LazyVStack(spacing: PanelMetrics.rowGap) {
             ForEach(items) { item in
                 ClipRowView(
                     item: item,

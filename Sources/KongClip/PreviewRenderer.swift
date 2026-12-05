@@ -9,16 +9,32 @@ enum PreviewRenderer {
         let store = ClipStore(persistence: nil, now: { now })
         let items = sampleItems(now: now)
         store.replaceItems(items)
-        store.selectedID = items.first { $0.imageFilename != nil }?.id
+        let imageItem = items.first { $0.imageFilename != nil }
+        store.selectedID = imageItem?.id
 
         let thumbnail = sampleThumbnail()
         let model = PanelViewModel(store: store, isAccessibilityTrusted: true) { _ in thumbnail }
-        let size = CGSize(width: PanelMetrics.width, height: model.preferredHeight)
+        let panelSize = CGSize(width: PanelMetrics.width, height: model.preferredHeight)
+        let previewSize = CGSize(width: 280, height: 210)
+        let gap: CGFloat = 10
+        let totalSize = CGSize(width: panelSize.width + gap + previewSize.width, height: panelSize.height)
 
-        let hostingView = NSHostingView(rootView: ClipboardPanelView(model: model))
-        hostingView.frame = CGRect(origin: .zero, size: size)
+        let combined = HStack(alignment: .top, spacing: gap) {
+            ClipboardPanelView(model: model)
+                .frame(width: panelSize.width, height: panelSize.height)
+            ImagePreviewContentView(
+                image: thumbnail,
+                title: imageItem?.displayTitle ?? "Screenshot",
+                metadata: "1280 × 800 · PNG"
+            )
+            .frame(width: previewSize.width, height: previewSize.height)
+        }
+        .frame(width: totalSize.width, height: totalSize.height, alignment: .topLeading)
+
+        let hostingView = NSHostingView(rootView: combined)
+        hostingView.frame = CGRect(origin: .zero, size: totalSize)
         let window = NSWindow(
-            contentRect: CGRect(origin: CGPoint(x: -10_000, y: -10_000), size: size),
+            contentRect: CGRect(origin: CGPoint(x: -10_000, y: -10_000), size: totalSize),
             styleMask: [.borderless],
             backing: .buffered,
             defer: false
@@ -38,8 +54,8 @@ enum PreviewRenderer {
         let scale: CGFloat = 2
         guard let rep = NSBitmapImageRep(
             bitmapDataPlanes: nil,
-            pixelsWide: Int(size.width * scale),
-            pixelsHigh: Int(size.height * scale),
+            pixelsWide: Int(totalSize.width * scale),
+            pixelsHigh: Int(totalSize.height * scale),
             bitsPerSample: 8,
             samplesPerPixel: 4,
             hasAlpha: true,
@@ -48,7 +64,7 @@ enum PreviewRenderer {
             bytesPerRow: 0,
             bitsPerPixel: 0
         ) else { throw RenderError.bitmap }
-        rep.size = size
+        rep.size = totalSize
         hostingView.cacheDisplay(in: hostingView.bounds, to: rep)
         window.orderOut(nil)
 
@@ -73,25 +89,53 @@ enum PreviewRenderer {
             item(.code(snippet: "const clip = await navigator.clipboard.readText();"), minutesAgo: 1, hash: "c1"),
             item(.image(filename: "Screenshot 2025-05-14.png", width: 1280, height: 800, byteCount: 412_000, format: "PNG"), minutesAgo: 2, hash: "i1"),
             item(.text(plain: "Project milestones and owner assignments for the May release", rtfData: nil, htmlData: nil), minutesAgo: 3, hash: "t1"),
-            item(.text(plain: "Dashboard color palette and spacing rules — #f7f5f8 surface, #dddddd border", rtfData: nil, htmlData: nil), minutesAgo: 6, hash: "t2"),
             item(.text(plain: "Weekly sync action items and blockers", rtfData: nil, htmlData: nil), minutesAgo: 12, hash: "t3")
         ]
     }
 
     private static func sampleThumbnail() -> NSImage {
-        NSImage(size: CGSize(width: 112, height: 72), flipped: true) { rect in
-            NSColor(srgbRed: 0.96, green: 0.95, blue: 0.96, alpha: 1).setFill()
+        NSImage(size: CGSize(width: 560, height: 350), flipped: true) { rect in
+            NSColor(srgbRed: 0.11, green: 0.12, blue: 0.15, alpha: 1).setFill()
             rect.fill()
-            NSColor(srgbRed: 0.86, green: 0.86, blue: 0.87, alpha: 1).setFill()
-            CGRect(x: 0, y: 0, width: rect.width, height: 12).fill()
-            let blobs: [(CGRect, NSColor)] = [
-                (CGRect(x: 18, y: 22, width: 44, height: 40), NSColor(srgbRed: 0.95, green: 0.42, blue: 0.62, alpha: 1)),
-                (CGRect(x: 48, y: 28, width: 36, height: 34), NSColor(srgbRed: 0.98, green: 0.62, blue: 0.27, alpha: 1)),
-                (CGRect(x: 70, y: 20, width: 30, height: 30), NSColor(srgbRed: 0.18, green: 0.68, blue: 0.66, alpha: 1))
+            NSColor(srgbRed: 0.16, green: 0.17, blue: 0.21, alpha: 1).setFill()
+            CGRect(x: 0, y: 0, width: rect.width, height: 38).fill()
+            let dots: [(CGFloat, NSColor)] = [
+                (18, NSColor(srgbRed: 1.0, green: 0.37, blue: 0.34, alpha: 1)),
+                (36, NSColor(srgbRed: 1.0, green: 0.74, blue: 0.18, alpha: 1)),
+                (54, NSColor(srgbRed: 0.15, green: 0.79, blue: 0.25, alpha: 1))
             ]
-            for (blobRect, color) in blobs {
+            for (x, color) in dots {
                 color.setFill()
-                NSBezierPath(ovalIn: blobRect).fill()
+                NSBezierPath(ovalIn: CGRect(x: x, y: 13, width: 12, height: 12)).fill()
+            }
+            NSColor(srgbRed: 0.20, green: 0.22, blue: 0.27, alpha: 1).setFill()
+            NSBezierPath(roundedRect: CGRect(x: 24, y: 58, width: 150, height: 266), xRadius: 10, yRadius: 10).fill()
+            NSColor(srgbRed: 0.16, green: 0.18, blue: 0.23, alpha: 1).setFill()
+            NSBezierPath(roundedRect: CGRect(x: 190, y: 58, width: 346, height: 150), xRadius: 10, yRadius: 10).fill()
+            NSBezierPath(roundedRect: CGRect(x: 190, y: 224, width: 346, height: 100), xRadius: 10, yRadius: 10).fill()
+
+            let bars: [(CGFloat, CGFloat, NSColor)] = [
+                (214, 92, NSColor(srgbRed: 0.25, green: 0.56, blue: 0.96, alpha: 1)),
+                (260, 120, NSColor(srgbRed: 0.32, green: 0.78, blue: 0.65, alpha: 1)),
+                (306, 74, NSColor(srgbRed: 0.95, green: 0.55, blue: 0.32, alpha: 1)),
+                (352, 110, NSColor(srgbRed: 0.62, green: 0.48, blue: 0.96, alpha: 1)),
+                (398, 128, NSColor(srgbRed: 0.25, green: 0.56, blue: 0.96, alpha: 1)),
+                (444, 86, NSColor(srgbRed: 0.32, green: 0.78, blue: 0.65, alpha: 1)),
+                (490, 102, NSColor(srgbRed: 0.95, green: 0.55, blue: 0.32, alpha: 1))
+            ]
+            for (x, h, color) in bars {
+                color.setFill()
+                NSBezierPath(roundedRect: CGRect(x: x, y: 192 - h, width: 26, height: h), xRadius: 5, yRadius: 5).fill()
+            }
+
+            let lines: [(CGFloat, CGFloat, NSColor)] = [
+                (244, 210, NSColor(srgbRed: 0.85, green: 0.88, blue: 0.94, alpha: 0.9)),
+                (268, 280, NSColor(srgbRed: 0.56, green: 0.62, blue: 0.72, alpha: 0.7)),
+                (292, 165, NSColor(srgbRed: 0.56, green: 0.62, blue: 0.72, alpha: 0.55))
+            ]
+            for (y, w, color) in lines {
+                color.setFill()
+                NSBezierPath(roundedRect: CGRect(x: 212, y: y, width: w, height: 10), xRadius: 4, yRadius: 4).fill()
             }
             return true
         }
