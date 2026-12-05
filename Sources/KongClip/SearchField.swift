@@ -19,10 +19,10 @@ struct SearchField: NSViewRepresentable {
         field.cell?.lineBreakMode = .byTruncatingTail
         field.cell?.isScrollable = true
         field.font = .systemFont(ofSize: 14)
-        field.textColor = NSColor(srgbRed: 0x33 / 255, green: 0x33 / 255, blue: 0x33 / 255, alpha: 1)
+        field.textColor = .labelColor
         field.placeholderAttributedString = NSAttributedString(string: placeholder, attributes: [
             .font: NSFont.systemFont(ofSize: 14),
-            .foregroundColor: NSColor(srgbRed: 0x77 / 255, green: 0x77 / 255, blue: 0x77 / 255, alpha: 1)
+            .foregroundColor: NSColor.placeholderTextColor
         ])
         field.delegate = context.coordinator
         field.setAccessibilityLabel("Search clipboard history")

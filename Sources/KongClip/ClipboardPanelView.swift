@@ -20,14 +20,13 @@ struct ClipboardPanelView: View {
         .padding(PanelMetrics.panelBorder)
         .frame(width: PanelMetrics.width)
         .frame(maxHeight: .infinity)
-        .background(Palette.window)
+        .background(VisualEffectBackdrop(material: .popover, blendingMode: .behindWindow, cornerRadius: PanelMetrics.windowRadius))
         .clipShape(RoundedRectangle(cornerRadius: PanelMetrics.windowRadius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: PanelMetrics.windowRadius, style: .continuous)
                 .strokeBorder(Palette.neutralBorder, lineWidth: PanelMetrics.panelBorder)
         )
         .overlay(alignment: .bottom) { toast }
-        .environment(\.colorScheme, .light)
     }
 
     private var header: some View {
@@ -74,14 +73,14 @@ struct ClipboardPanelView: View {
                     .foregroundStyle(Palette.ink)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
-                    .background(RoundedRectangle(cornerRadius: 6).fill(Palette.window))
-                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Palette.neutralBorder, lineWidth: 1))
+                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Palette.buttonFill))
+                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Palette.neutralBorder, lineWidth: 1))
             }
             .buttonStyle(.plain)
         }
         .padding(.horizontal, 16)
         .frame(height: PanelMetrics.accessibilityStripHeight - 1)
-        .background(Palette.surface)
+        .background(Palette.stripSurface)
         .overlay(alignment: .bottom) { Rectangle().fill(Palette.hairline).frame(height: 1).offset(y: 1) }
         .padding(.bottom, 1)
     }
@@ -218,15 +217,15 @@ struct ClipboardPanelView: View {
                     Button("Undo", action: model.undoClear)
                         .buttonStyle(.plain)
                         .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(Palette.accentBlue)
+                        .foregroundStyle(Palette.accent)
                         .padding(.horizontal, 2)
                 }
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
-            .background(Capsule().fill(Palette.window))
+            .background(Capsule().fill(Palette.windowFallback))
             .overlay(Capsule().strokeBorder(Palette.neutralBorder, lineWidth: 1))
-            .shadow(color: .black.opacity(0.12), radius: 6, y: 4)
+            .shadow(color: .black.opacity(0.2), radius: 8, y: 4)
             .padding(.bottom, PanelMetrics.footerHeight + 12)
             .transition(.opacity.combined(with: .offset(y: 10)))
             .accessibilityElement(children: .combine)
@@ -243,11 +242,11 @@ struct HoverButton: View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 11))
-                .foregroundStyle(isHovered ? Palette.ink : Palette.inkFaint)
+                .foregroundStyle(Palette.ink)
                 .frame(height: 14)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 4)
-                .background(RoundedRectangle(cornerRadius: 6).fill(isHovered ? Palette.surface : .clear))
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(isHovered ? Palette.rowHover : .clear))
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }

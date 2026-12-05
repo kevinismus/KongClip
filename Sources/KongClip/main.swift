@@ -19,14 +19,23 @@ MainActor.assumeIsolated {
         }
     }
     if let flagIndex = arguments.firstIndex(of: "--render-preview") {
-        guard arguments.indices.contains(flagIndex + 1) else {
-            FileHandle.standardError.write(Data("usage: KongClip --render-preview <output.png>\n".utf8))
+        guard arguments.indices.contains(flagIndex + 1),
+              !arguments[flagIndex + 1].hasPrefix("--") else {
+            FileHandle.standardError.write(Data("usage: KongClip --render-preview <output.png> [--dark|--light]\n".utf8))
             exit(64)
         }
         app.setActivationPolicy(.prohibited)
         let output = URL(fileURLWithPath: arguments[flagIndex + 1])
+        let appearanceName: NSAppearance.Name?
+        if arguments.contains("--dark") {
+            appearanceName = .darkAqua
+        } else if arguments.contains("--light") {
+            appearanceName = .aqua
+        } else {
+            appearanceName = nil
+        }
         do {
-            try PreviewRenderer.render(to: output)
+            try PreviewRenderer.render(to: output, appearanceName: appearanceName)
             print("Wrote \(output.path)")
             exit(0)
         } catch {
