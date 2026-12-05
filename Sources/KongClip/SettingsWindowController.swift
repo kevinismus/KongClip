@@ -7,6 +7,7 @@ import SwiftUI
 final class SettingsWindowController: NSObject, NSWindowDelegate {
     private let model: SettingsModel
     private var window: NSWindow?
+    private var lastOrigin: CGPoint?
     private var statusTimer: Timer?
     private var cancellables: Set<AnyCancellable> = []
 
@@ -27,7 +28,18 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         self.window = window
         model.setWindowVisible(true)
         startStatusPolling()
-        NSApp.activate()
+        bringToFront(window)
+        // Re-assert activation after NSMenu / non-activating panel teardown finishes on the next turn.
+        DispatchQueue.main.async { [weak self, weak window] in
+            guard let self, let window, self.window === window else { return }
+            self.bringToFront(window)
+        }
+    }
+
+    private func bringToFront(_ window: NSWindow) {
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        NSApp.activate(ignoringOtherApps: true)
+        window.orderFrontRegardless()
         window.makeKeyAndOrderFront(nil)
     }
 
@@ -41,13 +53,23 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         )
         window.title = "KongClip Settings"
         window.isReleasedWhenClosed = false
+        window.collectionBehavior = [.moveToActiveSpace]
         window.appearance = model.settings.snapshot.themeOverride.appearance
         let hosting = NSHostingController(rootView: SettingsView(model: model))
         hosting.sizingOptions = []
         window.contentViewController = hosting
         window.setContentSize(size)
         window.delegate = self
-        window.center()
+        if let lastOrigin {
+            let candidateFrame = window.frameRect(forContentRect: CGRect(origin: lastOrigin, size: size))
+            if NSScreen.screens.contains(where: { $0.visibleFrame.contains(candidateFrame) }) {
+                window.setFrameOrigin(lastOrigin)
+            } else {
+                window.center()
+            }
+        } else {
+            window.center()
+        }
         return window
     }
 
@@ -69,6 +91,11 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        if let closing = notification.object as? NSWindow, closing === window {
+            lastOrigin = closing.frame.origin
+            closing.delegate = nil
+            window = nil
+        }
         statusTimer?.invalidate()
         statusTimer = nil
         model.stopRecording()
