@@ -45,6 +45,8 @@ enum Palette {
     static let neutralBorder = Color(nsColor: .separatorColor)
     static let buttonFill = Color(nsColor: .controlColor)
     static let accent = Color.accentColor
+    static let keycapFill = Color(nsColor: .labelColor).opacity(0.07)
+    static let tabSelectedFill = Color(nsColor: .labelColor).opacity(0.08)
 }
 
 enum PanelMetrics {

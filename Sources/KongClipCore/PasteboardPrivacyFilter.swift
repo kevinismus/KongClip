@@ -12,7 +12,7 @@ public struct PasteboardPrivacyFilter: Sendable {
         "net.antelle.keeweb"
     ]
 
-    public static let ignoredBundleIDs: Set<String> = [
+    public static let defaultBlockedBundleIDs: Set<String> = [
         "com.apple.Passwords",
         "com.apple.keychainaccess",
         "com.1password.1password",
@@ -22,18 +22,21 @@ public struct PasteboardPrivacyFilter: Sendable {
         "com.lastpass.LastPass"
     ]
 
-    public var extraIgnoredBundleIDs: Set<String>
+    public var ignoreConcealedTypes: Bool
+    /// The complete list of source apps whose copies are never captured.
+    public var blockedBundleIDs: Set<String>
 
-    public init(extraIgnoredBundleIDs: Set<String> = []) {
-        self.extraIgnoredBundleIDs = extraIgnoredBundleIDs
+    public init(
+        ignoreConcealedTypes: Bool = true,
+        blockedBundleIDs: Set<String> = PasteboardPrivacyFilter.defaultBlockedBundleIDs
+    ) {
+        self.ignoreConcealedTypes = ignoreConcealedTypes
+        self.blockedBundleIDs = blockedBundleIDs
     }
 
     public func allows(types: [String], sourceBundleID: String?) -> Bool {
-        if types.contains(where: Self.sensitiveTypes.contains) { return false }
-        if let sourceBundleID,
-           Self.ignoredBundleIDs.contains(sourceBundleID) || extraIgnoredBundleIDs.contains(sourceBundleID) {
-            return false
-        }
+        if ignoreConcealedTypes, types.contains(where: Self.sensitiveTypes.contains) { return false }
+        if let sourceBundleID, blockedBundleIDs.contains(sourceBundleID) { return false }
         return true
     }
 

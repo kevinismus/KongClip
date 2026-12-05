@@ -4,12 +4,19 @@ import KongClipCore
 
 @MainActor
 enum PanelPositioner {
-    static func frame(for size: CGSize) -> CGRect {
-        let anchor = caretRect() ?? mouseAnchor()
+    static func frame(for size: CGSize, placement: PopupPlacement) -> CGRect {
+        let anchor: CGRect
+        switch placement {
+        case .caretOrCursor: anchor = caretRect() ?? mouseAnchor()
+        case .mouseCursor, .screenCenter: anchor = mouseAnchor()
+        }
         let screen = NSScreen.screens.first { $0.frame.contains(CGPoint(x: anchor.midX, y: anchor.midY)) }
             ?? NSScreen.main
             ?? NSScreen.screens.first
         guard let screen else { return CGRect(origin: anchor.origin, size: size) }
+        if placement == .screenCenter {
+            return PanelGeometry.centeredFrame(size: size, visibleFrame: screen.visibleFrame)
+        }
         return PanelGeometry.frame(anchor: anchor, size: size, visibleFrame: screen.visibleFrame)
     }
 

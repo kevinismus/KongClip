@@ -85,9 +85,13 @@ final class PasteboardMonitor {
                 }
                 await MainActor.run {
                     _ = self?.inFlightTasks.removeValue(forKey: taskID)
+                    let isImage: Bool
+                    if case .image = clip.kind { isImage = true } else { isImage = false }
                     guard !Task.isCancelled,
                           store.clearGeneration == clearGen,
-                          store.shouldCapture(changeCount: changeCount) else { return }
+                          store.shouldCapture(changeCount: changeCount),
+                          store.privacyFilter.allows(resolvedSnapshot),
+                          (!isImage || store.captureImages) else { return }
                     store.ingest(clip, sourceBundleID: resolvedSnapshot.sourceBundleID, capturedAt: capturedAt)
                 }
             }
@@ -102,17 +106,19 @@ final class PasteboardMonitor {
         var imageData: Data?
         var imageFileURL: URL?
 
-        if hasFileURL {
-            imageFileURL = readImageFileURLFromPasteboard()
-            if imageFileURL == nil,
-               typeSet.contains(NSPasteboard.PasteboardType.png.rawValue)
-                || typeSet.contains(UTType.jpeg.identifier)
-                || typeSet.contains(UTType.heic.identifier)
-                || typeSet.contains(UTType.webP.identifier) {
-                imageData = readInlineImageData(excludingTIFF: true)
+        if store.captureImages {
+            if hasFileURL {
+                imageFileURL = readImageFileURLFromPasteboard()
+                if imageFileURL == nil,
+                   typeSet.contains(NSPasteboard.PasteboardType.png.rawValue)
+                    || typeSet.contains(UTType.jpeg.identifier)
+                    || typeSet.contains(UTType.heic.identifier)
+                    || typeSet.contains(UTType.webP.identifier) {
+                    imageData = readInlineImageData(excludingTIFF: true)
+                }
+            } else {
+                imageData = readInlineImageData(excludingTIFF: false)
             }
-        } else {
-            imageData = readInlineImageData(excludingTIFF: false)
         }
 
         let snapshot = PasteboardSnapshot(

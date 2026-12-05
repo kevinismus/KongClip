@@ -117,6 +117,7 @@ struct ClipboardPanelView: View {
                     item: item,
                     isSelected: store.selectedID == item.id,
                     isHovered: model.hoveredID == item.id,
+                    pastePlainByDefault: model.pastePlainByDefault,
                     thumbnail: model.thumbnail(for: item),
                     onHover: { hovering in
                         if hovering {

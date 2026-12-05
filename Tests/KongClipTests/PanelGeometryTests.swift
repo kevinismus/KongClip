@@ -20,6 +20,13 @@ struct PanelGeometryTests {
         #expect(frame.size == size)
     }
 
+    @Test func centeredFrameSitsInUpperThird() {
+        let frame = PanelGeometry.centeredFrame(size: CGSize(width: 300, height: 320), visibleFrame: visible)
+        #expect(frame.midX == visible.midX)
+        #expect(frame.maxY > visible.midY)
+        #expect(visible.insetBy(dx: 12, dy: 12).contains(frame))
+    }
+
     @Test func placesBelowCaretWhenRoom() {
         let caret = CGRect(x: 300, y: 700, width: 1, height: 16)
         let frame = PanelGeometry.frame(anchor: caret, size: size, visibleFrame: visible)

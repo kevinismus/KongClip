@@ -47,15 +47,65 @@ enum PreviewRenderer {
         window.contentView = hostingView
         window.orderFrontRegardless()
 
-        hostingView.layoutSubtreeIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
-        hostingView.layoutSubtreeIfNeeded()
+        try snapshot(hostingView, in: window, to: outputURL)
+    }
 
+    /// Renders the Settings window, title bar included, with throwaway settings and sample data.
+    static func renderSettings(to outputURL: URL, appearanceName: NSAppearance.Name? = nil, tab: SettingsTab) throws {
+        let now = Date()
+        let suite = "KongClipPreview-\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else { throw RenderError.bitmap }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = AppSettings(defaults: defaults)
+        let store = ClipStore(persistence: nil, now: { now })
+        store.replaceItems(sampleItems(now: now))
+        let services = SettingsServices(
+            registerShortcut: { _ in true },
+            suspendHotKey: {},
+            resumeHotKey: { true },
+            isAccessibilityTrusted: { true },
+            loginItemStatus: { .enabled },
+            setLaunchAtLogin: { _ in },
+            storageUsage: {
+                StorageUsage(totalBytes: 2_480_000, imageCount: 3, directoryURL: URL(fileURLWithPath: "/tmp"))
+            }
+        )
+        let model = SettingsModel(settings: settings, store: store, services: services)
+        model.selectedTab = tab
+
+        let size = CGSize(width: SettingsMetrics.width, height: SettingsMetrics.height)
+        let window = NSWindow(
+            contentRect: CGRect(origin: CGPoint(x: -10_000, y: -10_000), size: size),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        window.title = "KongClip Settings"
+        if let appearanceName {
+            window.appearance = NSAppearance(named: appearanceName)
+        }
+        let hosting = NSHostingController(rootView: SettingsView(model: model))
+        hosting.sizingOptions = []
+        window.contentViewController = hosting
+        window.setContentSize(size)
+        window.orderFrontRegardless()
+
+        // The content view's superview is the window frame view, which also draws the title bar.
+        let target = window.contentView?.superview ?? hosting.view
+        try snapshot(target, in: window, to: outputURL)
+    }
+
+    private static func snapshot(_ view: NSView, in window: NSWindow, to outputURL: URL) throws {
+        view.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        view.layoutSubtreeIfNeeded()
+
+        let size = view.bounds.size
         let scale: CGFloat = 2
         guard let rep = NSBitmapImageRep(
             bitmapDataPlanes: nil,
-            pixelsWide: Int(totalSize.width * scale),
-            pixelsHigh: Int(totalSize.height * scale),
+            pixelsWide: Int(size.width * scale),
+            pixelsHigh: Int(size.height * scale),
             bitsPerSample: 8,
             samplesPerPixel: 4,
             hasAlpha: true,
@@ -64,8 +114,8 @@ enum PreviewRenderer {
             bytesPerRow: 0,
             bitsPerPixel: 0
         ) else { throw RenderError.bitmap }
-        rep.size = totalSize
-        hostingView.cacheDisplay(in: hostingView.bounds, to: rep)
+        rep.size = size
+        view.cacheDisplay(in: view.bounds, to: rep)
         window.orderOut(nil)
 
         guard let png = rep.representation(using: .png, properties: [:]) else { throw RenderError.encoding }
@@ -89,7 +139,7 @@ enum PreviewRenderer {
             item(.code(snippet: "const clip = await navigator.clipboard.readText();"), minutesAgo: 1, hash: "c1"),
             item(.image(filename: "Screenshot 2025-05-14.png", width: 1280, height: 800, byteCount: 412_000, format: "PNG"), minutesAgo: 2, hash: "i1"),
             item(.text(plain: "Project milestones and owner assignments for the May release", rtfData: nil, htmlData: nil), minutesAgo: 3, hash: "t1"),
-            item(.text(plain: "Weekly sync action items and blockers", rtfData: nil, htmlData: nil), minutesAgo: 12, hash: "t3")
+            item(.text(plain: "#007AFF", rtfData: nil, htmlData: nil), minutesAgo: 12, hash: "t3")
         ]
     }
 

@@ -48,6 +48,7 @@ struct ClipRowView: View {
     let item: ClipItem
     let isSelected: Bool
     let isHovered: Bool
+    var pastePlainByDefault = false
     let thumbnail: NSImage?
     let onHover: (Bool) -> Void
     let onActivate: (Bool) -> Void
@@ -69,7 +70,7 @@ struct ClipRowView: View {
         .contentShape(RoundedRectangle(cornerRadius: PanelMetrics.rowRadius, style: .continuous))
         .onHover(perform: onHover)
         .onTapGesture {
-            onActivate(NSEvent.modifierFlags.contains(.shift))
+            onActivate(NSEvent.modifierFlags.contains(.shift) != pastePlainByDefault)
         }
         .contextMenu {
             Button("Paste") { onActivate(false) }
@@ -195,8 +196,11 @@ struct ClipRowView: View {
     @ViewBuilder
     private var content: some View {
         switch item.kind {
-        case .text:
-            primaryText(item.displayTitle)
+        case let .text(plain, _, _):
+            HStack(spacing: 6) {
+                if let swatch = ColorSwatch.parse(plain) { swatchDot(swatch) }
+                primaryText(item.displayTitle)
+            }
         case let .url(urlString, _):
             VStack(alignment: .leading, spacing: 1) {
                 Text(urlString)
@@ -208,15 +212,30 @@ struct ClipRowView: View {
                     subText(subtitle)
                 }
             }
-        case .code:
-            Text(item.displayTitle)
-                .font(.system(size: 11.5, design: .monospaced))
-                .foregroundStyle(isSelected ? Palette.selectedInk : Palette.ink)
-                .lineLimit(1)
-                .truncationMode(.tail)
+        case let .code(snippet):
+            HStack(spacing: 6) {
+                if let swatch = ColorSwatch.parse(snippet) { swatchDot(swatch) }
+                codeText
+            }
         case .image:
             EmptyView()
         }
+    }
+
+    private var codeText: some View {
+        Text(item.displayTitle)
+            .font(.system(size: 11.5, design: .monospaced))
+            .foregroundStyle(isSelected ? Palette.selectedInk : Palette.ink)
+            .lineLimit(1)
+            .truncationMode(.tail)
+    }
+
+    private func swatchDot(_ swatch: ColorSwatch) -> some View {
+        Circle()
+            .fill(Color(.sRGB, red: swatch.r, green: swatch.g, blue: swatch.b, opacity: swatch.a))
+            .overlay(Circle().strokeBorder(Palette.neutralBorder, lineWidth: 1))
+            .frame(width: 11, height: 11)
+            .accessibilityHidden(true)
     }
 
     private func primaryText(_ text: String) -> some View {

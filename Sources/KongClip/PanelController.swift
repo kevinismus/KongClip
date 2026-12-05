@@ -8,6 +8,7 @@ import SwiftUI
 @MainActor
 final class PanelController {
     private let store: ClipStore
+    private let settings: AppSettings
     private let model: PanelViewModel
     private let panel: FloatingPanel
     private let imagePreviewPanel = ImagePreviewPanel()
@@ -15,9 +16,17 @@ final class PanelController {
     private var state: PanelState = .hidden
     private var isClosing = false
     private var cancellables: Set<AnyCancellable> = []
+    var openSettings: () -> Void = {}
 
-    init(store: ClipStore) {
+    /// `⌘1`–`⌘9` key codes; the ANSI digit codes are not contiguous.
+    private static let quickPasteKeyCodes: [Int] = [
+        kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5,
+        kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9
+    ]
+
+    init(store: ClipStore, settings: AppSettings) {
         self.store = store
+        self.settings = settings
         self.model = PanelViewModel(store: store, isAccessibilityTrusted: AXIsProcessTrusted())
         let size = CGSize(width: PanelMetrics.width, height: PanelMetrics.maxHeight)
         self.panel = FloatingPanel(contentRect: CGRect(origin: .zero, size: size))
@@ -46,6 +55,19 @@ final class PanelController {
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.syncImagePreview() }
             .store(in: &cancellables)
+
+        settings.$snapshot
+            .receive(on: RunLoop.main)
+            .sink { [weak self] snapshot in self?.apply(snapshot) }
+            .store(in: &cancellables)
+    }
+
+    private func apply(_ snapshot: SettingsSnapshot) {
+        let appearance = snapshot.themeOverride.appearance
+        panel.appearance = appearance
+        imagePreviewPanel.appearance = appearance
+        model.pastePlainByDefault = snapshot.defaultPastePlainText
+        syncImagePreview()
     }
 
     var isVisible: Bool {
@@ -67,7 +89,7 @@ final class PanelController {
         model.openNonce &+= 1
 
         let size = CGSize(width: PanelMetrics.width, height: model.preferredHeight)
-        panel.setFrame(PanelPositioner.frame(for: size), display: true)
+        panel.setFrame(PanelPositioner.frame(for: size, placement: settings.snapshot.popupPlacement), display: true)
         state = .visible(previousApp: previousApp)
         panel.makeKeyAndOrderFront(nil)
         hostingView.layoutSubtreeIfNeeded()
@@ -94,12 +116,33 @@ final class PanelController {
             hide(restoreFocus: true)
             return
         }
+        guard settings.snapshot.autoPaste else {
+            hide(restoreFocus: true)
+            return
+        }
         hide(restoreFocus: false)
         PastePerformer.activateAndPaste(into: previousApp, expectedChangeCount: expectedChangeCount)
     }
 
+    /// Applies the "paste plain text by default" preference: Shift always picks the other format.
+    private func plainTextOnly(shift: Bool) -> Bool {
+        shift != settings.snapshot.defaultPastePlainText
+    }
+
     private func handleKey(_ event: NSEvent) -> Bool {
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        if settings.snapshot.shortcut.matches(event) {
+            hide(restoreFocus: true)
+            return true
+        }
+        let commandOnly = flags.subtracting(.shift) == .command
+        if commandOnly, let index = Self.quickPasteKeyCodes.firstIndex(of: Int(event.keyCode)) {
+            let visible = store.visibleItems
+            if visible.indices.contains(index) {
+                paste(visible[index], plainTextOnly: plainTextOnly(shift: flags.contains(.shift)))
+            }
+            return true
+        }
         switch Int(event.keyCode) {
         case kVK_UpArrow:
             store.moveSelection(delta: -1)
@@ -107,7 +150,7 @@ final class PanelController {
             store.moveSelection(delta: 1)
         case kVK_Return, kVK_ANSI_KeypadEnter:
             guard let item = store.selectedItem else { return true }
-            paste(item, plainTextOnly: flags.contains(.shift))
+            paste(item, plainTextOnly: plainTextOnly(shift: flags.contains(.shift)))
         case kVK_Escape:
             hide(restoreFocus: true)
         case kVK_ANSI_P where flags.contains(.command):
@@ -117,8 +160,9 @@ final class PanelController {
             if let id = store.selectedID { store.delete(id: id) }
         case kVK_ForwardDelete where store.searchQuery.isEmpty:
             if let id = store.selectedID { store.delete(id: id) }
-        case kVK_ANSI_V where flags.contains(.control) && flags.contains(.option):
-            hide(restoreFocus: true)
+        case kVK_ANSI_Comma where flags == .command:
+            hide(restoreFocus: false)
+            openSettings()
         default:
             return false
         }
@@ -142,6 +186,7 @@ final class PanelController {
 
     private func syncImagePreview() {
         guard isVisible,
+              settings.snapshot.showImagePreviewPopover,
               let item = store.selectedItem,
               case let .image(_, width, height, _, format) = item.kind,
               let visibleFrame = (panel.screen ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame else {

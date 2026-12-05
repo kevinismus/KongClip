@@ -16,6 +16,7 @@ final class PanelViewModel: ObservableObject {
     @Published var toast: Toast?
     @Published var hoveredID: UUID?
     @Published var openNonce: Int = 0
+    @Published var pastePlainByDefault = false
 
     var onPaste: (ClipItem, Bool) -> Void = { _, _ in }
     var thumbnailProvider: (ClipItem) -> (image: NSImage, byteCost: Int)?
