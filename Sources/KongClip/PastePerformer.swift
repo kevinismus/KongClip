@@ -3,14 +3,38 @@ import ApplicationServices
 import Carbon.HIToolbox
 import KongClipCore
 
+/// Provides `.tiff` on demand from PNG bytes only when the receiving app requests TIFF,
+/// avoiding a synchronous 40–100 MB bitmap conversion on every image paste.
+private final class LazyTIFFDataProvider: NSObject, NSPasteboardItemDataProvider {
+    private let pngData: Data
+    private let onFinish: () -> Void
+
+    init(pngData: Data, onFinish: @escaping () -> Void) {
+        self.pngData = pngData
+        self.onFinish = onFinish
+    }
+
+    func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType) {
+        guard type == .tiff, let tiff = NSImage(data: pngData)?.tiffRepresentation else { return }
+        item.setData(tiff, forType: .tiff)
+    }
+
+    func pasteboardFinishedWithDataProvider(_ pasteboard: NSPasteboard) {
+        onFinish()
+    }
+}
+
 @MainActor
 struct PastePerformer {
+    private static var activeTIFFProvider: LazyTIFFDataProvider?
     let store: ClipStore
     var pasteboard: NSPasteboard = .general
 
     @discardableResult
     func write(_ item: ClipItem, plainTextOnly: Bool) -> Int? {
         let pbItem = NSPasteboardItem()
+        var pendingProvider: LazyTIFFDataProvider?
+
         switch item.kind {
         case let .text(plain, rtfData, htmlData):
             if !plainTextOnly {
@@ -27,17 +51,25 @@ struct PastePerformer {
             let fileURL = store.imageURL(for: item)
             if plainTextOnly {
                 pbItem.setString(fileURL?.path ?? filename, forType: .string)
-            } else if let fileURL, let png = try? Data(contentsOf: fileURL) {
+            } else if let png = store.pendingImageBytes(for: filename) ?? fileURL.flatMap({ try? Data(contentsOf: $0) }) {
                 pbItem.setData(png, forType: .png)
-                if let tiff = NSImage(data: png)?.tiffRepresentation {
-                    pbItem.setData(tiff, forType: .tiff)
+                let provider = LazyTIFFDataProvider(pngData: png) {
+                    Task { @MainActor in PastePerformer.activeTIFFProvider = nil }
                 }
+                pbItem.setDataProvider(provider, forTypes: [.tiff])
+                pendingProvider = provider
             } else {
-                pbItem.setString(filename, forType: .string)
+                // Fail cleanly before clearing the user's current clipboard.
+                return nil
             }
         }
+
         pasteboard.clearContents()
-        guard pasteboard.writeObjects([pbItem]) else { return nil }
+        Self.activeTIFFProvider = pendingProvider
+        guard pasteboard.writeObjects([pbItem]) else {
+            Self.activeTIFFProvider = nil
+            return nil
+        }
         let changeCount = pasteboard.changeCount
         store.markSelfWrite(changeCount: changeCount)
         store.markUsed(id: item.id)
@@ -53,12 +85,32 @@ struct PastePerformer {
         let targetPID = app.processIdentifier
         app.activate(options: [])
         guard AXIsProcessTrusted() else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(45)) {
+        let deadline = Date().addingTimeInterval(0.30)
+        attemptPaste(into: app, targetPID: targetPID, expectedChangeCount: expectedChangeCount, pasteboard: pasteboard, deadline: deadline)
+    }
+
+    private static func attemptPaste(
+        into app: NSRunningApplication,
+        targetPID: pid_t,
+        expectedChangeCount: Int,
+        pasteboard: NSPasteboard,
+        deadline: Date
+    ) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(25)) {
             guard AXIsProcessTrusted(),
                   !app.isTerminated,
-                  NSWorkspace.shared.frontmostApplication?.processIdentifier == targetPID,
                   pasteboard.changeCount == expectedChangeCount else { return }
-            postCommandV(to: targetPID)
+            if NSWorkspace.shared.frontmostApplication?.processIdentifier == targetPID {
+                postCommandV(to: targetPID)
+            } else if Date() < deadline {
+                attemptPaste(
+                    into: app,
+                    targetPID: targetPID,
+                    expectedChangeCount: expectedChangeCount,
+                    pasteboard: pasteboard,
+                    deadline: deadline
+                )
+            }
         }
     }
 

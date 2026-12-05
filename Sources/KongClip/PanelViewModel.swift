@@ -13,14 +13,14 @@ final class PanelViewModel: ObservableObject {
 
     let store: ClipStore
     @Published var isAccessibilityTrusted: Bool
+    @Published var autoPasteEnabled: Bool
     @Published var toast: Toast?
-    @Published var hoveredID: UUID?
     @Published var openNonce: Int = 0
     @Published var pastePlainByDefault = false
 
     var onPaste: (ClipItem, Bool) -> Void = { _, _ in }
-    var thumbnailProvider: (ClipItem) -> (image: NSImage, byteCost: Int)?
-    var previewImageProvider: (ClipItem) -> (image: NSImage, byteCost: Int)?
+    private let customThumbnailProvider: ((ClipItem) -> (image: NSImage, byteCost: Int)?)?
+    private let customPreviewProvider: ((ClipItem) -> (image: NSImage, byteCost: Int)?)?
     private var toastTask: Task<Void, Never>?
     private let thumbnailCache: NSCache<NSString, NSImage> = {
         let cache = NSCache<NSString, NSImage>()
@@ -40,35 +40,33 @@ final class PanelViewModel: ObservableObject {
     init(
         store: ClipStore,
         isAccessibilityTrusted: Bool,
+        autoPasteEnabled: Bool = true,
         thumbnailProvider: ((ClipItem) -> NSImage?)? = nil,
         previewImageProvider: ((ClipItem) -> NSImage?)? = nil
     ) {
         self.store = store
         self.isAccessibilityTrusted = isAccessibilityTrusted
+        self.autoPasteEnabled = autoPasteEnabled
         if let thumbnailProvider {
-            self.thumbnailProvider = { item in
+            self.customThumbnailProvider = { item in
                 thumbnailProvider(item).map { ($0, Self.estimatedByteCost(of: $0)) }
             }
         } else {
-            self.thumbnailProvider = { item in
-                store.imageURL(for: item).flatMap { Self.loadRowThumbnail(at: $0, targetSize: CGSize(width: 560, height: 152)) }
-            }
+            self.customThumbnailProvider = nil
         }
         if let provider = previewImageProvider ?? thumbnailProvider {
-            self.previewImageProvider = { item in
+            self.customPreviewProvider = { item in
                 provider(item).map { ($0, Self.estimatedByteCost(of: $0)) }
             }
         } else {
-            self.previewImageProvider = { item in
-                store.imageURL(for: item).flatMap { Self.loadDownsampledThumbnail(at: $0, maxPixelSize: 900) }
-            }
+            self.customPreviewProvider = nil
         }
         self.cacheCancellable = store.$items.sink { [weak self] items in
             self?.evictRemovedThumbnails(keeping: Set(items.compactMap(\.imageFilename)))
         }
     }
 
-    var showsAccessibilityStrip: Bool { !isAccessibilityTrusted }
+    var showsAccessibilityStrip: Bool { autoPasteEnabled && !isAccessibilityTrusted }
 
     var preferredHeight: CGFloat {
         PanelMetrics.panelHeight(
@@ -78,22 +76,77 @@ final class PanelViewModel: ObservableObject {
         )
     }
 
-    func thumbnail(for item: ClipItem) -> NSImage? {
+    /// Synchronous cache lookup (never touches disk). Uses `customThumbnailProvider` when injected (e.g. previews).
+    func cachedThumbnail(for item: ClipItem) -> NSImage? {
         guard let filename = item.imageFilename else { return nil }
         let key = filename as NSString
         if let cached = thumbnailCache.object(forKey: key) { return cached }
-        guard let result = thumbnailProvider(item) else { return nil }
-        thumbnailCache.setObject(result.image, forKey: key, cost: max(result.byteCost, 1))
+        if let customThumbnailProvider, let result = customThumbnailProvider(item) {
+            thumbnailCache.setObject(result.image, forKey: key, cost: max(result.byteCost, 1))
+            cachedKeys.insert(filename)
+            return result.image
+        }
+        return nil
+    }
+
+    /// Decodes a row thumbnail off the main actor on cache miss.
+    func loadThumbnail(for item: ClipItem) async -> NSImage? {
+        if let cached = cachedThumbnail(for: item) { return cached }
+        guard let filename = item.imageFilename else { return nil }
+        let pendingBytes = store.pendingImageBytes(for: filename)
+        let url = store.imageURL(for: item)
+        guard pendingBytes != nil || url != nil else { return nil }
+
+        let result: (image: NSImage, byteCost: Int)? = await Task.detached(priority: .userInitiated) {
+            let target = CGSize(width: 560, height: 152)
+            if let pendingBytes {
+                return Self.loadRowThumbnail(from: pendingBytes, targetSize: target)
+            }
+            if let url {
+                return Self.loadRowThumbnail(at: url, targetSize: target)
+            }
+            return nil
+        }.value
+
+        guard let result else { return nil }
+        thumbnailCache.setObject(result.image, forKey: filename as NSString, cost: max(result.byteCost, 1))
         cachedKeys.insert(filename)
         return result.image
     }
 
-    func previewImage(for item: ClipItem) -> NSImage? {
+    /// Synchronous cache lookup for the side preview popover.
+    func cachedPreviewImage(for item: ClipItem) -> NSImage? {
         guard let filename = item.imageFilename else { return nil }
         let key = filename as NSString
         if let cached = previewCache.object(forKey: key) { return cached }
-        guard let result = previewImageProvider(item) else { return nil }
-        previewCache.setObject(result.image, forKey: key, cost: max(result.byteCost, 1))
+        if let customPreviewProvider, let result = customPreviewProvider(item) {
+            previewCache.setObject(result.image, forKey: key, cost: max(result.byteCost, 1))
+            cachedKeys.insert(filename)
+            return result.image
+        }
+        return nil
+    }
+
+    /// Decodes a 900px preview off the main actor on cache miss.
+    func loadPreviewImage(for item: ClipItem) async -> NSImage? {
+        if let cached = cachedPreviewImage(for: item) { return cached }
+        guard let filename = item.imageFilename else { return nil }
+        let pendingBytes = store.pendingImageBytes(for: filename)
+        let url = store.imageURL(for: item)
+        guard pendingBytes != nil || url != nil else { return nil }
+
+        let result: (image: NSImage, byteCost: Int)? = await Task.detached(priority: .userInitiated) {
+            if let pendingBytes {
+                return Self.loadDownsampledThumbnail(from: pendingBytes, maxPixelSize: 900)
+            }
+            if let url {
+                return Self.loadDownsampledThumbnail(at: url, maxPixelSize: 900)
+            }
+            return nil
+        }.value
+
+        guard let result else { return nil }
+        previewCache.setObject(result.image, forKey: filename as NSString, cost: max(result.byteCost, 1))
         cachedKeys.insert(filename)
         return result.image
     }
@@ -107,17 +160,30 @@ final class PanelViewModel: ObservableObject {
         }
     }
 
-    private static func estimatedByteCost(of image: NSImage) -> Int {
+    private nonisolated static func estimatedByteCost(of image: NSImage) -> Int {
         if let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
             return cgImage.bytesPerRow * cgImage.height
         }
         return Int(image.size.width * 2 * image.size.height * 2 * 4)
     }
 
-    private static func loadRowThumbnail(at url: URL, targetSize: CGSize) -> (image: NSImage, byteCost: Int)? {
+    private nonisolated static func loadRowThumbnail(at url: URL, targetSize: CGSize) -> (image: NSImage, byteCost: Int)? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else {
             return NSImage(contentsOf: url).map { ($0, estimatedByteCost(of: $0)) }
         }
+        return decodeRowThumbnail(from: source, targetSize: targetSize)
+            ?? NSImage(contentsOf: url).map { ($0, estimatedByteCost(of: $0)) }
+    }
+
+    private nonisolated static func loadRowThumbnail(from data: Data, targetSize: CGSize) -> (image: NSImage, byteCost: Int)? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else {
+            return NSImage(data: data).map { ($0, estimatedByteCost(of: $0)) }
+        }
+        return decodeRowThumbnail(from: source, targetSize: targetSize)
+            ?? NSImage(data: data).map { ($0, estimatedByteCost(of: $0)) }
+    }
+
+    private nonisolated static func decodeRowThumbnail(from source: CGImageSource, targetSize: CGSize) -> (image: NSImage, byteCost: Int)? {
         var maxEdge = Int(max(targetSize.width, targetSize.height))
         if let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
            let pw = props[kCGImagePropertyPixelWidth] as? CGFloat,
@@ -134,7 +200,7 @@ final class PanelViewModel: ObservableObject {
             kCGImageSourceThumbnailMaxPixelSize: maxEdge
         ]
         guard let decoded = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
-            return NSImage(contentsOf: url).map { ($0, estimatedByteCost(of: $0)) }
+            return nil
         }
         let finalCG = centerCrop(decoded, aspect: targetSize.width / targetSize.height) ?? decoded
         let cost = finalCG.bytesPerRow * finalCG.height
@@ -142,7 +208,7 @@ final class PanelViewModel: ObservableObject {
         return (image, cost)
     }
 
-    private static func centerCrop(_ image: CGImage, aspect targetAspect: CGFloat) -> CGImage? {
+    private nonisolated static func centerCrop(_ image: CGImage, aspect targetAspect: CGFloat) -> CGImage? {
         let w = CGFloat(image.width)
         let h = CGFloat(image.height)
         guard w > 0, h > 0 else { return nil }
@@ -159,10 +225,23 @@ final class PanelViewModel: ObservableObject {
         return image.cropping(to: cropRect)
     }
 
-    private static func loadDownsampledThumbnail(at url: URL, maxPixelSize: Int) -> (image: NSImage, byteCost: Int)? {
+    private nonisolated static func loadDownsampledThumbnail(at url: URL, maxPixelSize: Int) -> (image: NSImage, byteCost: Int)? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else {
             return NSImage(contentsOf: url).map { ($0, estimatedByteCost(of: $0)) }
         }
+        return decodeDownsampledThumbnail(from: source, maxPixelSize: maxPixelSize)
+            ?? NSImage(contentsOf: url).map { ($0, estimatedByteCost(of: $0)) }
+    }
+
+    private nonisolated static func loadDownsampledThumbnail(from data: Data, maxPixelSize: Int) -> (image: NSImage, byteCost: Int)? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else {
+            return NSImage(data: data).map { ($0, estimatedByteCost(of: $0)) }
+        }
+        return decodeDownsampledThumbnail(from: source, maxPixelSize: maxPixelSize)
+            ?? NSImage(data: data).map { ($0, estimatedByteCost(of: $0)) }
+    }
+
+    private nonisolated static func decodeDownsampledThumbnail(from source: CGImageSource, maxPixelSize: Int) -> (image: NSImage, byteCost: Int)? {
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
@@ -170,7 +249,7 @@ final class PanelViewModel: ObservableObject {
             kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
         ]
         guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
-            return NSImage(contentsOf: url).map { ($0, estimatedByteCost(of: $0)) }
+            return nil
         }
         let cost = cgImage.bytesPerRow * cgImage.height
         let image = NSImage(cgImage: cgImage, size: NSSize(width: CGFloat(cgImage.width) / 2, height: CGFloat(cgImage.height) / 2))
@@ -192,7 +271,6 @@ final class PanelViewModel: ObservableObject {
     }
 
     func delete(_ item: ClipItem) {
-        if hoveredID == item.id { hoveredID = nil }
         store.delete(id: item.id)
     }
 

@@ -4,11 +4,13 @@ import Foundation
 public struct StorageUsage: Equatable, Sendable {
     public var totalBytes: Int64
     public var imageCount: Int
+    public var quarantinedCount: Int
     public var directoryURL: URL
 
-    public init(totalBytes: Int64, imageCount: Int, directoryURL: URL) {
+    public init(totalBytes: Int64, imageCount: Int, quarantinedCount: Int = 0, directoryURL: URL) {
         self.totalBytes = totalBytes
         self.imageCount = imageCount
+        self.quarantinedCount = quarantinedCount
         self.directoryURL = directoryURL
     }
 }
@@ -61,9 +63,25 @@ public struct HistoryPersistence: Sendable {
     public func quarantineHistory() throws -> URL? {
         guard FileManager.default.fileExists(atPath: historyURL.path) else { return nil }
         let stamp = Int(Date().timeIntervalSince1970)
-        let destination = storageDirectory.appendingPathComponent("history.corrupt-\(stamp).json")
+        var destination = storageDirectory.appendingPathComponent("history.corrupt-\(stamp).json")
+        if FileManager.default.fileExists(atPath: destination.path) {
+            destination = storageDirectory.appendingPathComponent("history.corrupt-\(stamp)-\(UUID().uuidString.prefix(8)).json")
+        }
         try FileManager.default.moveItem(at: historyURL, to: destination)
         return destination
+    }
+
+    public func quarantinedHistoryURLs() -> [URL] {
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: storageDirectory.path) else { return [] }
+        return names
+            .filter { $0.hasPrefix("history.corrupt-") && $0.hasSuffix(".json") }
+            .map { storageDirectory.appendingPathComponent($0) }
+    }
+
+    public func removeQuarantinedHistories() throws {
+        for url in quarantinedHistoryURLs() {
+            try FileManager.default.removeItem(at: url)
+        }
     }
 
     public func writeImage(_ data: Data, filename: String) throws {
@@ -101,7 +119,13 @@ public struct HistoryPersistence: Sendable {
         }
         let imageNames = (try? fileManager.contentsOfDirectory(atPath: imagesDirectory.path)) ?? []
         let imageCount = imageNames.filter { !$0.hasPrefix(".") }.count
-        return StorageUsage(totalBytes: totalBytes, imageCount: imageCount, directoryURL: storageDirectory)
+        let quarantinedCount = quarantinedHistoryURLs().count
+        return StorageUsage(
+            totalBytes: totalBytes,
+            imageCount: imageCount,
+            quarantinedCount: quarantinedCount,
+            directoryURL: storageDirectory
+        )
     }
 
     private func writeProtected(_ data: Data, to url: URL) throws {
@@ -155,7 +179,6 @@ public struct HistoryPersistence: Sendable {
     private static var encoder: JSONEncoder {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .secondsSince1970
-        encoder.outputFormatting = [.sortedKeys]
         return encoder
     }
 

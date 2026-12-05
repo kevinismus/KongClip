@@ -37,11 +37,16 @@ struct HotKeyRecorderView: View {
                 .buttonStyle(.plain)
                 .help(model.isRecording ? "Press a new shortcut, or Esc to cancel" : "Click to record a new shortcut")
                 .accessibilityLabel("Global shortcut")
-                .accessibilityValue(model.snapshot.shortcut.displayString)
+                .accessibilityValue(model.activeShortcut?.displayString ?? "Unavailable")
 
                 Button("Reset", action: model.resetShortcut)
                     .controlSize(.small)
-                    .disabled(model.snapshot.shortcut == .defaultShortcut && !model.isRecording)
+                    .disabled(
+                        model.activeShortcut == .defaultShortcut
+                            && model.snapshot.shortcut == .defaultShortcut
+                            && !model.isRecording
+                            && model.shortcutError == nil
+                    )
             }
             if let error = model.shortcutError {
                 Label(error, systemImage: "exclamationmark.triangle.fill")

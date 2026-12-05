@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import Darwin
 import KongClipCore
 
 @MainActor
@@ -13,13 +14,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var settingsWindow: SettingsWindowController?
     private var expiryTimer: Timer?
     private var wakeObserver: NSObjectProtocol?
+    private var instanceLockFD: Int32 = -1
     private var cancellables: Set<AnyCancellable> = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let persistence = HistoryPersistence()
+        switch acquireInstanceLock(in: persistence) {
+        case .acquired:
+            break
+        case .alreadyRunning:
+            if let bundleID = Bundle.main.bundleIdentifier {
+                let others = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+                    .filter { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }
+                others.first?.activate()
+            }
+            NSLog("KongClip: another instance already owns %@", persistence.storageDirectory.path)
+            NSApp.terminate(nil)
+            return
+        case let .failed(reason):
+            NSLog("KongClip: could not lock storage directory %@ (%@); exiting to prevent data corruption", persistence.storageDirectory.path, reason)
+            NSApp.terminate(nil)
+            return
+        }
+
         NSApp.mainMenu = Self.makeMainMenu()
 
         let settings = AppSettings()
-        let store = ClipStore(persistence: HistoryPersistence())
+        let store = ClipStore(persistence: persistence, persistSynchronously: false)
         store.applySettings(settings.snapshot)
         store.load()
         let panelController = PanelController(store: store, settings: settings)
@@ -66,6 +87,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             MainActor.assumeIsolated { store?.pruneExpired() }
         }
 
+        let menuBar = MenuBarController(
+            store: store,
+            settings: settings,
+            activeShortcut: hotKeyManager.activeShortcut,
+            openPanel: { [weak panelController] in panelController?.show() },
+            openSettings: { [weak settingsWindow] in settingsWindow?.show() }
+        )
+        hotKeyManager.onActiveShortcutChange = { [weak menuBar] shortcut in
+            menuBar?.updateActiveShortcut(shortcut)
+        }
+
         self.store = store
         self.settings = settings
         self.panelController = panelController
@@ -74,19 +106,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.settingsWindow = settingsWindow
         self.expiryTimer = expiryTimer
         self.wakeObserver = wakeObserver
-        self.menuBar = MenuBarController(
-            store: store,
-            settings: settings,
-            openPanel: { [weak panelController] in panelController?.show() },
-            openSettings: { [weak settingsWindow] in settingsWindow?.show() }
-        )
+        self.menuBar = menuBar
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        panelController?.show()
+        return false
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         expiryTimer?.invalidate()
+        monitor?.stop()
         if let wakeObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
         }
+        store?.flushPersistence()
+        if instanceLockFD >= 0 {
+            _ = Darwin.close(instanceLockFD)
+            instanceLockFD = -1
+        }
+    }
+
+    private enum InstanceLockResult {
+        case acquired
+        case alreadyRunning
+        case failed(String)
+    }
+
+    private func acquireInstanceLock(in persistence: HistoryPersistence) -> InstanceLockResult {
+        do {
+            try persistence.prepareDirectories()
+        } catch {
+            return .failed(error.localizedDescription)
+        }
+        let lockURL = persistence.storageDirectory.appendingPathComponent(".kongclip.lock")
+        let fd = Darwin.open(
+            lockURL.path,
+            O_CREAT | O_RDWR | O_NOFOLLOW | O_EXLOCK | O_NONBLOCK,
+            mode_t(HistoryPersistence.filePermissions)
+        )
+        if fd >= 0 {
+            instanceLockFD = fd
+            return .acquired
+        }
+        if errno == EWOULDBLOCK {
+            return .alreadyRunning
+        }
+        return .failed(String(cString: strerror(errno)))
     }
 
     /// A hidden main menu so text fields in the Settings window get Cut/Copy/Paste/Select All and ⌘W closes it.

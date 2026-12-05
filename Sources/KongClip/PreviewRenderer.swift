@@ -63,6 +63,7 @@ enum PreviewRenderer {
             registerShortcut: { _ in true },
             suspendHotKey: {},
             resumeHotKey: { true },
+            activeShortcut: { .defaultShortcut },
             isAccessibilityTrusted: { true },
             loginItemStatus: { .enabled },
             setLaunchAtLogin: { _ in },

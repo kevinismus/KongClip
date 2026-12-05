@@ -82,14 +82,62 @@ extension ClipItem {
     public func matches(_ query: String) -> Bool {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return true }
-        return searchableText.localizedCaseInsensitiveContains(trimmed)
+        return matchesTrimmed(trimmed)
     }
 
-    private static func singleLine(_ text: String) -> String {
-        text.split(whereSeparator: \.isNewline)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
-            .joined(separator: " ")
+    public func matchesTrimmed(_ trimmed: String) -> Bool {
+        if plainText.localizedCaseInsensitiveContains(trimmed) { return true }
+        if let title, title.localizedCaseInsensitiveContains(trimmed) { return true }
+        if let subtitle, subtitle.localizedCaseInsensitiveContains(trimmed) { return true }
+        if let sourceBundleID, sourceBundleID.localizedCaseInsensitiveContains(trimmed) { return true }
+        switch kind {
+        case .image:
+            return displayTitle.localizedCaseInsensitiveContains(trimmed)
+        case let .text(plain, _, _):
+            return trimmed.contains(" ") && Self.collapsedWhitespace(plain).localizedCaseInsensitiveContains(trimmed)
+        case let .code(snippet):
+            return trimmed.contains(" ") && Self.collapsedWhitespace(snippet).localizedCaseInsensitiveContains(trimmed)
+        case .url:
+            return false
+        }
+    }
+
+    private static func collapsedWhitespace(_ text: String) -> String {
+        var result = ""
+        result.reserveCapacity(text.count)
+        var pendingSpace = false
+        for char in text {
+            if char.isNewline || char == " " || char == "\t" {
+                if !result.isEmpty { pendingSpace = true }
+                continue
+            }
+            if pendingSpace {
+                result.append(" ")
+                pendingSpace = false
+            }
+            result.append(char)
+        }
+        return result
+    }
+
+    private static func singleLine(_ text: String, maxChars: Int = 240) -> String {
+        var result = ""
+        result.reserveCapacity(min(text.count, maxChars))
+        var pendingSpace = false
+        for char in text {
+            if char.isNewline || char == " " || char == "\t" {
+                if !result.isEmpty { pendingSpace = true }
+                continue
+            }
+            if pendingSpace {
+                if result.count >= maxChars { break }
+                result.append(" ")
+                pendingSpace = false
+            }
+            if result.count >= maxChars { break }
+            result.append(char)
+        }
+        return result
     }
 
     private static func isGeneratedImageName(_ filename: String) -> Bool {

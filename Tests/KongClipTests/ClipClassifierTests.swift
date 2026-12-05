@@ -1,5 +1,7 @@
 import Foundation
+import ImageIO
 import Testing
+import UniformTypeIdentifiers
 @testable import KongClipCore
 
 struct ClipClassifierTests {
@@ -130,5 +132,41 @@ struct ClipClassifierTests {
 
         let item = ClipItem(kind: fileImage.kind, contentHash: fileImage.contentHash, createdAt: Date(), title: fileImage.title)
         #expect(item.displayTitle == "Screenshot 2026-12-05.png")
+    }
+
+    @Test func rotatedSmallJPEGPreservesOrientation() throws {
+        let png = samplePNG(width: 6, height: 4)
+        let source = try #require(CGImageSourceCreateWithData(png as CFData, nil))
+        let cgImage = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        let jpeg = NSMutableData()
+        let dest = try #require(CGImageDestinationCreateWithData(jpeg, UTType.jpeg.identifier as CFString, 1, nil))
+        // EXIF orientation 6 = 90° clockwise rotation, which swaps width and height.
+        CGImageDestinationAddImage(dest, cgImage, [kCGImagePropertyOrientation: 6] as CFDictionary)
+        #expect(CGImageDestinationFinalize(dest))
+
+        let clip = try #require(classifier.classify(PasteboardSnapshot(types: ["public.jpeg"], imageData: jpeg as Data)))
+        guard case let .image(_, width, height, _, _) = clip.kind else {
+            Issue.record("expected image")
+            return
+        }
+        #expect(width == 4 && height == 6)
+    }
+
+    @Test func invalidImageFallsBackToText() throws {
+        let snapshot = PasteboardSnapshot(types: ["public.png", "public.utf8-plain-text"], string: "fallback text", imageData: Data([1, 2, 3]))
+        let clip = try #require(classifier.classify(snapshot))
+        #expect(clip.kind == .text(plain: "fallback text", rtfData: nil, htmlData: nil))
+    }
+
+    @Test func oversizedRichDataIsStrippedKeepingPlainText() throws {
+        let strict = ClipClassifier(maxRichDataBytes: 10)
+        let snapshot = PasteboardSnapshot(
+            types: ["public.rtf", "public.html"],
+            string: "Keep plain",
+            rtfData: Data(repeating: 65, count: 20),
+            htmlData: Data("<b>ok</b>".utf8)
+        )
+        let clip = try #require(strict.classify(snapshot))
+        #expect(clip.kind == .text(plain: "Keep plain", rtfData: nil, htmlData: Data("<b>ok</b>".utf8)))
     }
 }

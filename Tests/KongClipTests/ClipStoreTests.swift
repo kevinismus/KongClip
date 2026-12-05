@@ -307,4 +307,160 @@ struct ClipStoreTests {
         #expect(store.lastError != nil)
         #expect(FileManager.default.fileExists(atPath: persistence.imageURL(for: filename).path))
     }
+
+    @Test func asyncPersistenceWritesImagesAndHistoryOffMainAndFlushes() throws {
+        let root = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let persistence = HistoryPersistence(storageDirectory: root)
+        let clock = self.clock
+        let store = ClipStore(persistence: persistence, persistSynchronously: false, now: { clock.now })
+
+        let png = samplePNG(width: 6, height: 4)
+        #expect(store.capture(PasteboardSnapshot(types: ["public.png"], imageData: png), changeCount: 1))
+        clock.advance(1)
+        #expect(store.capture(textSnapshot("async item"), changeCount: 2))
+
+        store.flushPersistence()
+        let loaded = try persistence.load()
+        #expect(loaded.count == 2)
+        let imageFilename = try #require(loaded.compactMap(\.imageFilename).first)
+        #expect(FileManager.default.fileExists(atPath: persistence.imageURL(for: imageFilename).path))
+    }
+
+    @Test func staleAsyncImageCompletionDoesNotDemoteNewerTimestamp() throws {
+        let store = makeStore()
+        let png = samplePNG(width: 4, height: 3)
+        let clip = try #require(store.classifier.classify(PasteboardSnapshot(types: ["public.png"], imageData: png)))
+
+        let earlier = clock.now
+        clock.advance(10)
+        let later = clock.now
+
+        store.ingest(clip, sourceBundleID: "com.apple.Preview", capturedAt: later)
+        store.ingest(clip, sourceBundleID: "com.apple.Safari", capturedAt: earlier)
+
+        #expect(store.items.count == 1)
+        #expect(store.items[0].lastUsedAt == later)
+        #expect(store.items[0].sourceBundleID == "com.apple.Preview")
+    }
+
+    @Test func nonDecodingIOErrorOnLoadDoesNotQuarantineOrOverwrite() throws {
+        let root = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let persistence = HistoryPersistence(storageDirectory: root)
+        try FileManager.default.createDirectory(at: persistence.historyURL, withIntermediateDirectories: true)
+
+        let store = makeStore(persistence: persistence)
+        store.load()
+        #expect(store.lastError != nil)
+        #expect(store.isPersistenceDisabled)
+        #expect(store.isOrphanSweepDisabled)
+        #expect(persistence.quarantinedHistoryURLs().isEmpty)
+        #expect(FileManager.default.fileExists(atPath: persistence.historyURL.path))
+    }
+
+    @Test func clearAllIncludingPinnedDeletesQuarantinedHistory() throws {
+        let root = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let persistence = HistoryPersistence(storageDirectory: root)
+        try Data("not valid json".utf8).write(to: persistence.historyURL)
+
+        let store = makeStore(persistence: persistence)
+        store.load()
+        #expect(persistence.storageUsage().quarantinedCount == 1)
+
+        #expect(store.clearAllIncludingPinned())
+        #expect(persistence.storageUsage().quarantinedCount == 0)
+        #expect(!store.isOrphanSweepDisabled)
+        #expect(!store.isPersistenceDisabled)
+    }
+
+    @Test func searchMatchesAcrossNewlinesAndInvalidatesCache() {
+        let store = makeStore()
+        let longLead = String(repeating: "x", count: 300)
+        capture(store, "\(longLead) hello\nworld")
+        store.capture(PasteboardSnapshot(types: ["public.png"], imageData: samplePNG()), changeCount: 99)
+
+        store.searchQuery = "hello world"
+        #expect(store.visibleItems.count == 1)
+
+        store.searchQuery = "Copied"
+        #expect(store.visibleItems.count == 1)
+        #expect(store.visibleItems[0].imageFilename != nil)
+
+        clock.advance(1)
+        capture(store, "hello world again")
+        store.searchQuery = "hello world"
+        #expect(store.visibleItems.count == 2)
+    }
+
+    @Test func quarantineProtectionPersistsAcrossRestarts() throws {
+        let root = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let persistence = HistoryPersistence(storageDirectory: root)
+        try persistence.prepareDirectories()
+        try persistence.writeImage(samplePNG(), filename: "quarantined.png")
+        try Data("corrupt".utf8).write(to: root.appendingPathComponent("history.corrupt-123.json"))
+        try persistence.save([])
+
+        let restarted = makeStore(persistence: persistence)
+        restarted.load()
+        #expect(restarted.isOrphanSweepDisabled)
+        restarted.capture(PasteboardSnapshot(types: ["public.png"], imageData: samplePNG(width: 5, height: 5)), changeCount: 3)
+        let added = try #require(restarted.items.first)
+        restarted.delete(id: added.id)
+        #expect(FileManager.default.fileExists(atPath: persistence.imageURL(for: "quarantined.png").path))
+    }
+
+    @Test func asyncFailedClearSaveDoesNotSweepReferencedImageOnDismissUndo() throws {
+        let root = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let persistence = HistoryPersistence(storageDirectory: root)
+        let clock = self.clock
+        let store = ClipStore(persistence: persistence, persistSynchronously: false, now: { clock.now })
+        store.capture(PasteboardSnapshot(types: ["public.png"], imageData: samplePNG()), changeCount: 1)
+        store.flushPersistence()
+        let filename = try #require(store.items.first?.imageFilename)
+
+        // Break history.json writes so clearUnpinned()'s save fails.
+        try FileManager.default.removeItem(at: persistence.historyURL)
+        try FileManager.default.createDirectory(at: persistence.historyURL, withIntermediateDirectories: false)
+
+        #expect(store.clearUnpinned())
+        store.dismissUndo()
+        store.flushPersistence()
+        #expect(FileManager.default.fileExists(atPath: persistence.imageURL(for: filename).path))
+    }
+
+    @Test func asyncFailedImageWriteRetainsPendingBytesAndDoesNotCommitBrokenHistory() throws {
+        let root = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let persistence = HistoryPersistence(storageDirectory: root)
+        try persistence.prepareDirectories()
+        let png = samplePNG(width: 7, height: 5)
+        let clip = try #require(ClipClassifier().classify(PasteboardSnapshot(types: ["public.png"], imageData: png)))
+        let filename = try #require(ClipItem(kind: clip.kind, contentHash: clip.contentHash, createdAt: clock.now).imageFilename)
+
+        // Block writing that image path by putting a directory there.
+        try FileManager.default.createDirectory(at: persistence.imageURL(for: filename), withIntermediateDirectories: false)
+
+        let clock = self.clock
+        let store = ClipStore(persistence: persistence, persistSynchronously: false, now: { clock.now })
+        store.ingest(clip, sourceBundleID: nil)
+        clock.advance(1)
+        store.capture(textSnapshot("later text"), changeCount: 2)
+        store.flushPersistence()
+
+        // Pending bytes stay retained and history.json was not written with a dangling image reference.
+        #expect(store.pendingImageBytes(for: filename) != nil)
+        #expect(!FileManager.default.fileExists(atPath: persistence.historyURL.path))
+
+        // Once the path clears, the next save retries the image and commits both cleanly.
+        try FileManager.default.removeItem(at: persistence.imageURL(for: filename))
+        clock.advance(1)
+        store.capture(textSnapshot("retry trigger"), changeCount: 3)
+        store.flushPersistence()
+        #expect(FileManager.default.fileExists(atPath: persistence.imageURL(for: filename).path))
+        #expect(try persistence.load().count == 3)
+    }
 }
