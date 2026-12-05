@@ -44,6 +44,32 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 PLIST
 plutil -lint "$APP/Contents/Info.plist" >/dev/null
 
-codesign --force --deep --sign - --identifier "$BUNDLE_ID" "$APP"
-codesign --verify --deep --strict --verbose=2 "$APP"
+# Pick a signing identity. A stable certificate keeps macOS privacy grants (Accessibility)
+# across rebuilds; ad-hoc signatures change every build. Override with KONGCLIP_SIGN_IDENTITY.
+find_identity() {
+    security find-identity -v -p codesigning 2>/dev/null \
+        | awk -v kind="$1" 'index($0, "\"" kind ":") { print $2; exit }' || true
+}
+
+SIGN_FLAGS=()
+if [[ -n "${KONGCLIP_SIGN_IDENTITY:-}" ]]; then
+    IDENTITY="$KONGCLIP_SIGN_IDENTITY"
+    if [[ "$IDENTITY" == "Developer ID Application:"* ]] || \
+       security find-identity -v -p codesigning 2>/dev/null | grep -Fq "$IDENTITY" && \
+       security find-identity -v -p codesigning 2>/dev/null | grep -F "$IDENTITY" | grep -Fq '"Developer ID Application:'; then
+        SIGN_FLAGS=(--options runtime)
+    fi
+    echo "Signing with identity from KONGCLIP_SIGN_IDENTITY"
+elif IDENTITY="$(find_identity "Developer ID Application")" && [[ -n "$IDENTITY" ]]; then
+    SIGN_FLAGS=(--options runtime)
+    echo "Signing with certificate (Developer ID Application)"
+elif IDENTITY="$(find_identity "Apple Development")" && [[ -n "$IDENTITY" ]]; then
+    echo "Signing with certificate (Apple Development)"
+else
+    IDENTITY="-"
+    echo "Signing ad-hoc (no code-signing certificate found; Accessibility must be re-granted after each rebuild)"
+fi
+
+codesign --force --deep ${SIGN_FLAGS[@]+"${SIGN_FLAGS[@]}"} --sign "$IDENTITY" --identifier "$BUNDLE_ID" "$APP"
+codesign --verify --deep --strict "$APP"
 echo "Built $APP"

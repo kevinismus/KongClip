@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import Combine
 import KongClipCore
 import ServiceManagement
 
@@ -8,14 +9,18 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let store: ClipStore
     private let openPanel: () -> Void
+    private let openSettings: () -> Void
+    private var cancellables: Set<AnyCancellable> = []
 
     private let pauseItem = NSMenuItem()
     private let accessibilityItem = NSMenuItem()
     private let loginItem = NSMenuItem()
+    private let openItem = NSMenuItem()
 
-    init(store: ClipStore, openPanel: @escaping () -> Void) {
+    init(store: ClipStore, settings: AppSettings, openPanel: @escaping () -> Void, openSettings: @escaping () -> Void) {
         self.store = store
         self.openPanel = openPanel
+        self.openSettings = openSettings
         super.init()
 
         if let button = statusItem.button {
@@ -27,10 +32,12 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         menu.delegate = self
         menu.autoenablesItems = false
 
-        let open = item("Open Clipboard History", action: #selector(openHistory))
-        open.keyEquivalent = "v"
-        open.keyEquivalentModifierMask = [.control, .option]
-        menu.addItem(open)
+        openItem.title = "Open Clipboard History"
+        configure(openItem, action: #selector(openHistory))
+        menu.addItem(openItem)
+        let settingsItem = item("Settings…", action: #selector(showSettings))
+        settingsItem.keyEquivalent = ","
+        menu.addItem(settingsItem)
         menu.addItem(.separator())
 
         configure(pauseItem, action: #selector(togglePause))
@@ -49,6 +56,22 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
         statusItem.menu = menu
         refresh()
+
+        settings.$snapshot
+            .map(\.shortcut)
+            .removeDuplicates()
+            .sink { [weak self] shortcut in self?.showShortcut(shortcut) }
+            .store(in: &cancellables)
+    }
+
+    private func showShortcut(_ shortcut: HotKeyShortcut) {
+        if let key = shortcut.menuKeyEquivalent {
+            openItem.keyEquivalent = key
+            openItem.keyEquivalentModifierMask = shortcut.modifierFlags
+        } else {
+            openItem.keyEquivalent = ""
+            openItem.keyEquivalentModifierMask = []
+        }
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -85,6 +108,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     }
 
     @objc private func openHistory() { openPanel() }
+
+    @objc private func showSettings() { openSettings() }
 
     @objc private func togglePause() {
         store.isCapturePaused.toggle()

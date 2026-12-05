@@ -42,6 +42,17 @@ public enum PanelGeometry {
         return CGRect(x: x, y: y, width: width, height: height)
     }
 
+    /// Spotlight-style placement: horizontally centred, top edge in the upper third of the screen.
+    public static func centeredFrame(size: CGSize, visibleFrame: CGRect, padding: CGFloat = 12) -> CGRect {
+        let bounds = visibleFrame.insetBy(dx: padding, dy: padding)
+        let width = min(size.width, max(bounds.width, 0))
+        let height = min(size.height, max(bounds.height, 0))
+        let x = clamp(visibleFrame.midX - width / 2, lower: bounds.minX, upper: bounds.maxX - width)
+        let top = visibleFrame.maxY - visibleFrame.height * 0.22
+        let y = clamp(top - height, lower: bounds.minY, upper: bounds.maxY - height)
+        return CGRect(x: x, y: y, width: width, height: height)
+    }
+
     public static func sidePreviewFrame(
         panelFrame: CGRect,
         imagePixelSize: CGSize,

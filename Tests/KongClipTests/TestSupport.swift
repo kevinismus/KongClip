@@ -34,3 +34,15 @@ final class Clock {
     init(_ now: Date = Date(timeIntervalSince1970: 1_800_000_000)) { self.now = now }
     func advance(_ seconds: TimeInterval) { now = now.addingTimeInterval(seconds) }
 }
+
+/// `UserDefaults` that keeps values in memory, so tests never write preference files to disk.
+final class InMemoryDefaults: UserDefaults {
+    private var storage: [String: Any] = [:]
+
+    init() { super.init(suiteName: nil)! }
+
+    override func object(forKey defaultName: String) -> Any? { storage[defaultName] }
+    override func data(forKey defaultName: String) -> Data? { storage[defaultName] as? Data }
+    override func set(_ value: Any?, forKey defaultName: String) { storage[defaultName] = value }
+    override func removeObject(forKey defaultName: String) { storage[defaultName] = nil }
+}

@@ -1,6 +1,18 @@
 import Darwin
 import Foundation
 
+public struct StorageUsage: Equatable, Sendable {
+    public var totalBytes: Int64
+    public var imageCount: Int
+    public var directoryURL: URL
+
+    public init(totalBytes: Int64, imageCount: Int, directoryURL: URL) {
+        self.totalBytes = totalBytes
+        self.imageCount = imageCount
+        self.directoryURL = directoryURL
+    }
+}
+
 public struct HistoryPersistence: Sendable {
     public static let directoryPermissions: Int = 0o700
     public static let filePermissions: Int = 0o600
@@ -75,6 +87,21 @@ public struct HistoryPersistence: Sendable {
             try FileManager.default.removeItem(at: imagesDirectory.appendingPathComponent(name))
         }
         return orphans
+    }
+
+    public func storageUsage() -> StorageUsage {
+        let fileManager = FileManager.default
+        var totalBytes: Int64 = 0
+        let keys: [URLResourceKey] = [.isRegularFileKey, .totalFileAllocatedSizeKey, .fileSizeKey]
+        if let enumerator = fileManager.enumerator(at: storageDirectory, includingPropertiesForKeys: keys) {
+            for case let url as URL in enumerator {
+                guard let values = try? url.resourceValues(forKeys: Set(keys)), values.isRegularFile == true else { continue }
+                totalBytes += Int64(values.totalFileAllocatedSize ?? values.fileSize ?? 0)
+            }
+        }
+        let imageNames = (try? fileManager.contentsOfDirectory(atPath: imagesDirectory.path)) ?? []
+        let imageCount = imageNames.filter { !$0.hasPrefix(".") }.count
+        return StorageUsage(totalBytes: totalBytes, imageCount: imageCount, directoryURL: storageDirectory)
     }
 
     private func writeProtected(_ data: Data, to url: URL) throws {

@@ -16,8 +16,10 @@ public final class ClipStore: ObservableObject {
     public private(set) var isOrphanSweepDisabled = false
     private var lastPersistSucceeded = true
 
-    public let maxUnpinnedItems: Int
-    public let retentionDays: Int
+    public private(set) var maxUnpinnedItems: Int
+    /// `0` keeps unpinned items until the history limit removes them.
+    public private(set) var retentionDays: Int
+    public private(set) var captureImages = true
     public let persistence: HistoryPersistence?
     public var privacyFilter: PasteboardPrivacyFilter
     public let classifier: ClipClassifier
@@ -197,6 +199,43 @@ public final class ClipStore: ObservableObject {
         removeOrphanImages()
     }
 
+    public func applySettings(_ snapshot: SettingsSnapshot) {
+        privacyFilter = snapshot.privacyFilter
+        captureImages = snapshot.captureImages
+        maxUnpinnedItems = snapshot.maxUnpinnedItems
+        retentionDays = snapshot.retentionDays
+        pruneExpired()
+    }
+
+    /// Removes every item, pinned ones included, and deletes all stored images.
+    @discardableResult
+    public func clearAllIncludingPinned() -> Bool {
+        if let persistence {
+            do {
+                try persistence.save([])
+                lastPersistSucceeded = true
+            } catch {
+                lastError = error
+                lastPersistSucceeded = false
+                return false
+            }
+        }
+        clearGeneration &+= 1
+        undoSnapshot = nil
+        items = []
+        resetSelection()
+        if let persistence {
+            do {
+                try persistence.removeOrphanImages(keeping: [])
+                lastError = nil
+            } catch {
+                lastError = error
+                return false
+            }
+        }
+        return true
+    }
+
     public func pruneExpired() {
         let before = items.map(\.id)
         prune()
@@ -240,11 +279,12 @@ public final class ClipStore: ObservableObject {
     }
 
     private func prune() {
-        let cutoff = now().addingTimeInterval(-Double(retentionDays) * 86_400)
+        let cutoff = retentionDays > 0 ? now().addingTimeInterval(-Double(retentionDays) * 86_400) : nil
         var keptUnpinned = 0
         items = items.filter { item in
             if item.isPinned { return true }
-            guard item.lastUsedAt >= cutoff, keptUnpinned < maxUnpinnedItems else { return false }
+            if let cutoff, item.lastUsedAt < cutoff { return false }
+            guard keptUnpinned < maxUnpinnedItems else { return false }
             keptUnpinned += 1
             return true
         }
