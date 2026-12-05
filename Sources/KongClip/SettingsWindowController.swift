@@ -25,8 +25,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         if let tab { model.selectedTab = tab }
         let window = self.window ?? makeWindow()
         self.window = window
-        model.refreshSystemStatus()
-        model.refreshStorage()
+        model.setWindowVisible(true)
         startStatusPolling()
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
@@ -73,5 +72,6 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         statusTimer?.invalidate()
         statusTimer = nil
         model.stopRecording()
+        model.setWindowVisible(false)
     }
 }

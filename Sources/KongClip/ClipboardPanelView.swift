@@ -116,16 +116,9 @@ struct ClipboardPanelView: View {
                 ClipRowView(
                     item: item,
                     isSelected: store.selectedID == item.id,
-                    isHovered: model.hoveredID == item.id,
                     pastePlainByDefault: model.pastePlainByDefault,
-                    thumbnail: model.thumbnail(for: item),
-                    onHover: { hovering in
-                        if hovering {
-                            model.hoveredID = item.id
-                        } else if model.hoveredID == item.id {
-                            model.hoveredID = nil
-                        }
-                    },
+                    cachedThumbnail: model.cachedThumbnail(for: item),
+                    loadThumbnail: { await model.loadThumbnail(for: item) },
                     onActivate: { plain in model.paste(item, plainTextOnly: plain) },
                     onTogglePin: { model.togglePin(item) },
                     onDelete: { model.delete(item) }

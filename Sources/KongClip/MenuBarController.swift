@@ -8,6 +8,7 @@ import ServiceManagement
 final class MenuBarController: NSObject, NSMenuDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let store: ClipStore
+    private let settings: AppSettings
     private let openPanel: () -> Void
     private let openSettings: () -> Void
     private var cancellables: Set<AnyCancellable> = []
@@ -17,8 +18,15 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let loginItem = NSMenuItem()
     private let openItem = NSMenuItem()
 
-    init(store: ClipStore, settings: AppSettings, openPanel: @escaping () -> Void, openSettings: @escaping () -> Void) {
+    init(
+        store: ClipStore,
+        settings: AppSettings,
+        activeShortcut: HotKeyShortcut?,
+        openPanel: @escaping () -> Void,
+        openSettings: @escaping () -> Void
+    ) {
         self.store = store
+        self.settings = settings
         self.openPanel = openPanel
         self.openSettings = openSettings
         super.init()
@@ -56,16 +64,11 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
         statusItem.menu = menu
         refresh()
-
-        settings.$snapshot
-            .map(\.shortcut)
-            .removeDuplicates()
-            .sink { [weak self] shortcut in self?.showShortcut(shortcut) }
-            .store(in: &cancellables)
+        updateActiveShortcut(activeShortcut)
     }
 
-    private func showShortcut(_ shortcut: HotKeyShortcut) {
-        if let key = shortcut.menuKeyEquivalent {
+    func updateActiveShortcut(_ shortcut: HotKeyShortcut?) {
+        if let shortcut, let key = shortcut.menuKeyEquivalent {
             openItem.keyEquivalent = key
             openItem.keyEquivalentModifierMask = shortcut.modifierFlags
         } else {
@@ -80,9 +83,18 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     private func refresh() {
         pauseItem.title = store.isCapturePaused ? "Resume Capture" : "Pause Capture"
+        let autoPasteEnabled = settings.snapshot.autoPaste
         let trusted = AXIsProcessTrusted()
-        accessibilityItem.title = trusted ? "Auto-Paste: Enabled" : "Auto-Paste: Off — Open Accessibility Settings…"
-        accessibilityItem.isEnabled = !trusted
+        if !autoPasteEnabled {
+            accessibilityItem.title = "Auto-Paste: Off (in Settings)"
+            accessibilityItem.isEnabled = false
+        } else if trusted {
+            accessibilityItem.title = "Auto-Paste: Enabled"
+            accessibilityItem.isEnabled = false
+        } else {
+            accessibilityItem.title = "Auto-Paste: Off — Open Accessibility Settings…"
+            accessibilityItem.isEnabled = true
+        }
         switch SMAppService.mainApp.status {
         case .enabled:
             loginItem.title = "Launch at Login"

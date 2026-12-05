@@ -3,59 +3,51 @@ import KongClipCore
 
 @MainActor
 final class HotKeyManager {
-    private var hotKeyRef: EventHotKeyRef?
+    private var controller: HotKeyRegistrationController<EventHotKeyRef>!
     private var handlerRef: EventHandlerRef?
     private var nextHotKeyID: UInt32 = 1
     private let onPress: @MainActor () -> Void
-    private(set) var shortcut: HotKeyShortcut?
-    private var isSuspended = false
+
+    var shortcut: HotKeyShortcut? { controller.shortcut }
+    var activeShortcut: HotKeyShortcut? { controller.activeShortcut }
+    var onActiveShortcutChange: (@MainActor (HotKeyShortcut?) -> Void)? {
+        get { controller.onActiveShortcutChange }
+        set { controller.onActiveShortcutChange = newValue }
+    }
 
     init(onPress: @escaping @MainActor () -> Void) {
         self.onPress = onPress
+        self.controller = HotKeyRegistrationController(
+            register: { [weak self] shortcut in
+                guard let self, self.installHandlerIfNeeded() else { return nil }
+                return self.registerHotKey(shortcut)
+            },
+            unregister: { ref in
+                UnregisterEventHotKey(ref)
+            }
+        )
     }
 
-    /// Registers `shortcut` as the global hotkey. On failure the previous registration stays active.
+    /// Registers `shortcut` as the active global hotkey and clears any active suspension.
     @discardableResult
     func register(shortcut newShortcut: HotKeyShortcut) -> Bool {
-        guard newShortcut.isValid else { return false }
-        if newShortcut == shortcut, hotKeyRef != nil || isSuspended { return true }
-        guard installHandlerIfNeeded() else { return false }
-        if isSuspended {
-            guard let ref = registerHotKey(newShortcut) else { return false }
-            UnregisterEventHotKey(ref)
-            shortcut = newShortcut
-            return true
-        }
-        guard let newRef = registerHotKey(newShortcut) else { return false }
-        if let hotKeyRef { UnregisterEventHotKey(hotKeyRef) }
-        hotKeyRef = newRef
-        shortcut = newShortcut
-        return true
+        controller.register(shortcut: newShortcut)
     }
 
     /// Temporarily releases the hotkey, for example while the shortcut recorder listens for a new chord.
     func suspend() {
-        guard !isSuspended else { return }
-        isSuspended = true
-        if let hotKeyRef { UnregisterEventHotKey(hotKeyRef) }
-        hotKeyRef = nil
+        controller.suspend()
     }
 
     @discardableResult
     func resume() -> Bool {
-        guard isSuspended else { return hotKeyRef != nil }
-        isSuspended = false
-        guard let shortcut else { return true }
-        hotKeyRef = registerHotKey(shortcut)
-        return hotKeyRef != nil
+        controller.resume()
     }
 
     func unregister() {
-        if let hotKeyRef { UnregisterEventHotKey(hotKeyRef) }
+        controller.unregister()
         if let handlerRef { RemoveEventHandler(handlerRef) }
-        hotKeyRef = nil
         handlerRef = nil
-        shortcut = nil
     }
 
     private func installHandlerIfNeeded() -> Bool {

@@ -190,7 +190,11 @@ struct HistorySettingsPane: View {
                         .disabled(!model.store.hasUnpinnedItems)
                     Spacer()
                     Button("Clear All History…", role: .destructive) { confirmClearAll = true }
-                        .disabled(model.store.items.isEmpty && (model.storageUsage?.imageCount ?? 0) == 0)
+                        .disabled(
+                            model.store.items.isEmpty
+                                && (model.storageUsage?.imageCount ?? 0) == 0
+                                && (model.storageUsage?.quarantinedCount ?? 0) == 0
+                        )
                 }
                 if let error = model.clearError {
                     Text(error)

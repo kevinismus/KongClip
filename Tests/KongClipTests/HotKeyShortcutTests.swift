@@ -67,3 +67,99 @@ struct HotKeyShortcutTests {
         #expect(decoded == shortcut)
     }
 }
+
+@MainActor
+struct HotKeyRegistrationControllerTests {
+    typealias S = HotKeyShortcut
+
+    @Test func recordOptionCmdVThenResetKeepsRegistrationActive() {
+        var nextToken = 1
+        var liveTokens: [Int: S] = [:]
+        var activeHistory: [S?] = []
+
+        let controller = HotKeyRegistrationController<Int>(
+            register: { shortcut in
+                let token = nextToken
+                nextToken += 1
+                liveTokens[token] = shortcut
+                return token
+            },
+            unregister: { token in
+                liveTokens.removeValue(forKey: token)
+            }
+        )
+        controller.onActiveShortcutChange = { activeHistory.append($0) }
+
+        #expect(controller.register(shortcut: .defaultShortcut))
+        #expect(controller.activeShortcut == .defaultShortcut)
+        #expect(liveTokens.count == 1)
+
+        // Simulate clicking "Record Shortcut" -> pressing ⌥⌘V -> clicking "Reset".
+        let optCmdV = S(keyCode: 9, carbonModifiers: S.optionMask | S.commandMask)
+        controller.suspend()
+        #expect(controller.isSuspended)
+        #expect(controller.activeShortcut == nil)
+        #expect(liveTokens.isEmpty)
+
+        #expect(controller.register(shortcut: optCmdV))
+        #expect(!controller.isSuspended)
+        #expect(controller.activeShortcut == optCmdV)
+        #expect(Array(liveTokens.values) == [optCmdV])
+
+        #expect(controller.register(shortcut: .defaultShortcut))
+        #expect(!controller.isSuspended)
+        #expect(controller.activeShortcut == .defaultShortcut)
+        #expect(Array(liveTokens.values) == [.defaultShortcut])
+        #expect(activeHistory.last == .defaultShortcut)
+    }
+
+    @Test func reRegisteringSameShortcutWhileSuspendedReactivatesIt() {
+        var nextToken = 1
+        var liveTokens: [Int: S] = [:]
+        let controller = HotKeyRegistrationController<Int>(
+            register: { shortcut in
+                let token = nextToken
+                nextToken += 1
+                liveTokens[token] = shortcut
+                return token
+            },
+            unregister: { liveTokens.removeValue(forKey: $0) }
+        )
+
+        #expect(controller.register(shortcut: .defaultShortcut))
+        controller.suspend()
+        #expect(liveTokens.isEmpty)
+
+        #expect(controller.register(shortcut: .defaultShortcut))
+        #expect(!controller.isSuspended)
+        #expect(controller.activeShortcut == .defaultShortcut)
+        #expect(Array(liveTokens.values) == [.defaultShortcut])
+    }
+
+    @Test func failedRegisterWhileSuspendedAllowsResumeToRestorePriorShortcut() {
+        let conflicting = S(keyCode: 9, carbonModifiers: S.optionMask | S.commandMask)
+        var nextToken = 1
+        var liveTokens: [Int: S] = [:]
+        let controller = HotKeyRegistrationController<Int>(
+            register: { shortcut in
+                guard shortcut != conflicting else { return nil }
+                let token = nextToken
+                nextToken += 1
+                liveTokens[token] = shortcut
+                return token
+            },
+            unregister: { liveTokens.removeValue(forKey: $0) }
+        )
+
+        #expect(controller.register(shortcut: .defaultShortcut))
+        controller.suspend()
+        #expect(!controller.register(shortcut: conflicting))
+        #expect(controller.isSuspended)
+        #expect(controller.activeShortcut == nil)
+
+        #expect(controller.resume())
+        #expect(!controller.isSuspended)
+        #expect(controller.activeShortcut == .defaultShortcut)
+        #expect(Array(liveTokens.values) == [.defaultShortcut])
+    }
+}

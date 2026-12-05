@@ -3,9 +3,16 @@ import Foundation
 
 @MainActor
 public final class ClipStore: ObservableObject {
-    @Published public private(set) var items: [ClipItem] = []
+    @Published public private(set) var items: [ClipItem] = [] {
+        didSet { invalidateFilterCache() }
+    }
     @Published public var searchQuery: String = "" {
-        didSet { ensureSelectionVisible() }
+        didSet {
+            if searchQuery != oldValue {
+                invalidateFilterCache()
+                ensureSelectionVisible()
+            }
+        }
     }
     @Published public var selectedID: UUID?
     @Published public private(set) var undoSnapshot: [ClipItem]?
@@ -14,6 +21,7 @@ public final class ClipStore: ObservableObject {
     public private(set) var clearGeneration: Int = 0
     public private(set) var lastError: Error?
     public private(set) var isOrphanSweepDisabled = false
+    public private(set) var isPersistenceDisabled = false
     private var lastPersistSucceeded = true
 
     public private(set) var maxUnpinnedItems: Int
@@ -23,7 +31,21 @@ public final class ClipStore: ObservableObject {
     public let persistence: HistoryPersistence?
     public var privacyFilter: PasteboardPrivacyFilter
     public let classifier: ClipClassifier
+    /// Mutable state owned exclusively by `persistenceQueue` to serialize durability checks.
+    private final class QueueState: @unchecked Sendable {
+        var lastSaveSucceeded = true
+        var lastSavedFilenames: Set<String> = []
+    }
+
     private let now: () -> Date
+    private let persistSynchronously: Bool
+    private let persistenceQueue = DispatchQueue(label: "com.kongclip.persistence", qos: .utility)
+    private let queueState = QueueState()
+    private var pendingImageData: [String: Data] = [:]
+    private var persistRevision: UInt64 = 0
+
+    private var cachedFilteredPinned: [ClipItem]?
+    private var cachedFilteredRecent: [ClipItem]?
 
     public init(
         persistence: HistoryPersistence?,
@@ -31,6 +53,7 @@ public final class ClipStore: ObservableObject {
         classifier: ClipClassifier = ClipClassifier(),
         maxUnpinnedItems: Int = 100,
         retentionDays: Int = 7,
+        persistSynchronously: Bool = true,
         now: @escaping () -> Date = Date.init
     ) {
         self.persistence = persistence
@@ -38,20 +61,26 @@ public final class ClipStore: ObservableObject {
         self.classifier = classifier
         self.maxUnpinnedItems = maxUnpinnedItems
         self.retentionDays = retentionDays
+        self.persistSynchronously = persistSynchronously
         self.now = now
     }
 
     public var currentDate: Date { now() }
 
     public var filteredPinnedItems: [ClipItem] {
-        items.filter { $0.isPinned && $0.matches(searchQuery) }
+        ensureFilterCache()
+        return cachedFilteredPinned ?? []
     }
 
     public var filteredRecentItems: [ClipItem] {
-        items.filter { !$0.isPinned && $0.matches(searchQuery) }
+        ensureFilterCache()
+        return cachedFilteredRecent ?? []
     }
 
-    public var visibleItems: [ClipItem] { filteredPinnedItems + filteredRecentItems }
+    public var visibleItems: [ClipItem] {
+        ensureFilterCache()
+        return (cachedFilteredPinned ?? []) + (cachedFilteredRecent ?? [])
+    }
 
     public var selectedItem: ClipItem? {
         guard let selectedID else { return nil }
@@ -60,20 +89,52 @@ public final class ClipStore: ObservableObject {
 
     public var hasUnpinnedItems: Bool { items.contains { !$0.isPinned } }
 
+    public func pendingImageBytes(for filename: String) -> Data? {
+        pendingImageData[filename]
+    }
+
     public func load() {
+        if let persistence, !persistence.quarantinedHistoryURLs().isEmpty {
+            isOrphanSweepDisabled = true
+        }
         do {
             items = try persistence?.load() ?? []
+            lastError = nil
+        } catch is DecodingError {
+            lastError = NSError(domain: "KongClip", code: 1, userInfo: [NSLocalizedDescriptionKey: "Corrupt clipboard history was quarantined."])
+            isOrphanSweepDisabled = true
+            do {
+                _ = try persistence?.quarantineHistory()
+            } catch {
+                lastError = error
+                isPersistenceDisabled = true
+            }
+            items = []
+            resetSelection()
+            return
         } catch {
+            // Preserve unreadable files rather than overwriting them with an empty snapshot.
             lastError = error
             isOrphanSweepDisabled = true
-            _ = try? persistence?.quarantineHistory()
+            isPersistenceDisabled = true
             items = []
             resetSelection()
             return
         }
+        let initialFilenames = Set(items.compactMap(\.imageFilename))
+        if !persistSynchronously {
+            let state = queueState
+            persistenceQueue.async {
+                state.lastSavedFilenames = initialFilenames
+                state.lastSaveSucceeded = true
+            }
+        }
+        let before = items
         sortItems()
-        prune()
-        persist()
+        let removedImages = prune()
+        if items != before {
+            persist(sweepOrphans: removedImages)
+        }
         resetSelection()
     }
 
@@ -102,28 +163,31 @@ public final class ClipStore: ObservableObject {
 
     public func ingest(_ clip: ClassifiedClip, sourceBundleID: String?, capturedAt: Date? = nil) {
         let timestamp = capturedAt ?? now()
+        if let data = clip.imageData, case let .image(filename, _, _, _, _) = clip.kind {
+            if persistSynchronously {
+                do {
+                    try persistence?.writeImage(data, filename: filename)
+                } catch {
+                    lastError = error
+                    return
+                }
+            } else {
+                pendingImageData[filename] = data
+            }
+        }
+
         if let index = items.firstIndex(where: { $0.contentHash == clip.contentHash }) {
-            if let data = clip.imageData, case let .image(filename, _, _, _, _) = clip.kind {
-                do {
-                    try persistence?.writeImage(data, filename: filename)
-                } catch {
-                    lastError = error
-                    return
-                }
+            let existingTimestamp = items[index].lastUsedAt
+            let isAtLeastAsNew = timestamp >= existingTimestamp
+            items[index].lastUsedAt = max(existingTimestamp, timestamp)
+            if isAtLeastAsNew {
+                items[index].kind = clip.kind
+                if let sourceBundleID { items[index].sourceBundleID = sourceBundleID }
+                if let title = clip.title { items[index].title = title }
+            } else if items[index].title == nil, let title = clip.title {
+                items[index].title = title
             }
-            items[index].kind = clip.kind
-            items[index].lastUsedAt = timestamp
-            if let sourceBundleID { items[index].sourceBundleID = sourceBundleID }
-            if let title = clip.title { items[index].title = title }
         } else {
-            if let data = clip.imageData, case let .image(filename, _, _, _, _) = clip.kind {
-                do {
-                    try persistence?.writeImage(data, filename: filename)
-                } catch {
-                    lastError = error
-                    return
-                }
-            }
             items.append(ClipItem(
                 kind: clip.kind,
                 contentHash: clip.contentHash,
@@ -133,8 +197,8 @@ public final class ClipStore: ObservableObject {
             ))
         }
         sortItems()
-        prune()
-        persist()
+        let removedImages = prune()
+        persist(sweepOrphans: removedImages)
         ensureSelectionVisible()
     }
 
@@ -142,7 +206,7 @@ public final class ClipStore: ObservableObject {
         guard let index = items.firstIndex(where: { $0.id == id }) else { return }
         items[index].lastUsedAt = now()
         sortItems()
-        persist()
+        persist(sweepOrphans: false)
     }
 
     public func togglePin(id: UUID) {
@@ -150,15 +214,18 @@ public final class ClipStore: ObservableObject {
         items[index].isPinned.toggle()
         if !items[index].isPinned { items[index].lastUsedAt = now() }
         sortItems()
-        prune()
-        persist()
+        let removedImages = prune()
+        persist(sweepOrphans: removedImages)
     }
 
     public func delete(id: UUID) {
         let order = visibleItems.map(\.id)
         guard let index = items.firstIndex(where: { $0.id == id }) else { return }
-        items.remove(at: index)
-        persist()
+        let removed = items.remove(at: index)
+        if let filename = removed.imageFilename {
+            pendingImageData.removeValue(forKey: filename)
+        }
+        persist(sweepOrphans: removed.imageFilename != nil)
         if selectedID == id {
             let position = order.firstIndex(of: id) ?? 0
             let remaining = visibleItems
@@ -173,7 +240,7 @@ public final class ClipStore: ObservableObject {
         guard !unpinned.isEmpty else { return false }
         undoSnapshot = (undoSnapshot ?? []) + unpinned
         items.removeAll { !$0.isPinned }
-        persist()
+        persist(sweepOrphans: false)
         resetSelection()
         return true
     }
@@ -187,15 +254,19 @@ public final class ClipStore: ObservableObject {
             items.append(item)
         }
         sortItems()
-        prune()
-        persist()
+        let removedImages = prune()
+        persist(sweepOrphans: removedImages)
         resetSelection()
     }
 
     public func dismissUndo() {
-        guard undoSnapshot != nil else { return }
+        guard let snapshot = undoSnapshot else { return }
+        let hadImages = snapshot.contains { $0.imageFilename != nil }
         undoSnapshot = nil
-        guard lastPersistSucceeded else { return }
+        guard hadImages else { return }
+        if persistSynchronously {
+            guard lastPersistSucceeded else { return }
+        }
         removeOrphanImages()
     }
 
@@ -207,13 +278,18 @@ public final class ClipStore: ObservableObject {
         pruneExpired()
     }
 
-    /// Removes every item, pinned ones included, and deletes all stored images.
+    /// Removes every item, pinned ones included, and deletes all stored images and quarantined backups.
     @discardableResult
     public func clearAllIncludingPinned() -> Bool {
+        flushPersistence()
         if let persistence {
             do {
                 try persistence.save([])
                 lastPersistSucceeded = true
+                if !persistSynchronously {
+                    queueState.lastSaveSucceeded = true
+                    queueState.lastSavedFilenames = []
+                }
             } catch {
                 lastError = error
                 lastPersistSucceeded = false
@@ -222,11 +298,15 @@ public final class ClipStore: ObservableObject {
         }
         clearGeneration &+= 1
         undoSnapshot = nil
+        pendingImageData.removeAll()
         items = []
         resetSelection()
         if let persistence {
             do {
                 try persistence.removeOrphanImages(keeping: [])
+                try persistence.removeQuarantinedHistories()
+                isOrphanSweepDisabled = false
+                isPersistenceDisabled = false
                 lastError = nil
             } catch {
                 lastError = error
@@ -238,9 +318,9 @@ public final class ClipStore: ObservableObject {
 
     public func pruneExpired() {
         let before = items.map(\.id)
-        prune()
+        let removedImages = prune()
         guard items.map(\.id) != before else { return }
-        persist()
+        persist(sweepOrphans: removedImages)
         ensureSelectionVisible()
     }
 
@@ -267,6 +347,34 @@ public final class ClipStore: ObservableObject {
         return persistence?.imageURL(for: filename)
     }
 
+    /// Blocks until all queued background writes finish. Call on app termination.
+    public func flushPersistence() {
+        guard !persistSynchronously else { return }
+        persistenceQueue.sync {}
+    }
+
+    private func invalidateFilterCache() {
+        cachedFilteredPinned = nil
+        cachedFilteredRecent = nil
+    }
+
+    private func ensureFilterCache() {
+        guard cachedFilteredPinned == nil || cachedFilteredRecent == nil else { return }
+        let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        var pinned: [ClipItem] = []
+        var recent: [ClipItem] = []
+        for item in items {
+            if !trimmed.isEmpty && !item.matchesTrimmed(trimmed) { continue }
+            if item.isPinned {
+                pinned.append(item)
+            } else {
+                recent.append(item)
+            }
+        }
+        cachedFilteredPinned = pinned
+        cachedFilteredRecent = recent
+    }
+
     private func ensureSelectionVisible() {
         let visible = visibleItems
         if !visible.contains(where: { $0.id == selectedID }) {
@@ -278,38 +386,135 @@ public final class ClipStore: ObservableObject {
         items.sort { $0.lastUsedAt > $1.lastUsedAt }
     }
 
-    private func prune() {
+    @discardableResult
+    private func prune() -> Bool {
         let cutoff = retentionDays > 0 ? now().addingTimeInterval(-Double(retentionDays) * 86_400) : nil
         var keptUnpinned = 0
+        var removedImages = false
         items = items.filter { item in
             if item.isPinned { return true }
-            if let cutoff, item.lastUsedAt < cutoff { return false }
-            guard keptUnpinned < maxUnpinnedItems else { return false }
+            if let cutoff, item.lastUsedAt < cutoff {
+                if let filename = item.imageFilename {
+                    removedImages = true
+                    pendingImageData.removeValue(forKey: filename)
+                }
+                return false
+            }
+            guard keptUnpinned < maxUnpinnedItems else {
+                if let filename = item.imageFilename {
+                    removedImages = true
+                    pendingImageData.removeValue(forKey: filename)
+                }
+                return false
+            }
             keptUnpinned += 1
             return true
         }
+        return removedImages
     }
 
-    private func persist() {
-        guard let persistence else { return }
-        do {
-            try persistence.save(items)
-            lastPersistSucceeded = true
-        } catch {
-            lastError = error
-            lastPersistSucceeded = false
+    private func persist(sweepOrphans: Bool) {
+        guard let persistence, !isPersistenceDisabled else { return }
+        if persistSynchronously {
+            do {
+                try persistence.save(items)
+                lastPersistSucceeded = true
+            } catch {
+                lastError = error
+                lastPersistSucceeded = false
+                return
+            }
+            if sweepOrphans {
+                removeOrphanImages()
+            }
             return
         }
-        removeOrphanImages()
+
+        persistRevision &+= 1
+        let revision = persistRevision
+        let snapshotItems = items
+        let snapshotFilenames = Set(snapshotItems.compactMap(\.imageFilename))
+        // Retry any pending image bytes referenced by this snapshot before saving history.json.
+        let requiredPending: [(filename: String, data: Data)] = snapshotFilenames.compactMap { name in
+            pendingImageData[name].map { (name, $0) }
+        }
+        let shouldSweep = sweepOrphans && !isOrphanSweepDisabled
+        let referenced: Set<String> = shouldSweep
+            ? Set((snapshotItems + (undoSnapshot ?? [])).compactMap(\.imageFilename))
+            : []
+        let state = queueState
+
+        persistenceQueue.async { [weak self] in
+            var writeError: Error?
+            var writtenImages: [String] = []
+            for image in requiredPending {
+                do {
+                    try persistence.writeImage(image.data, filename: image.filename)
+                    writtenImages.append(image.filename)
+                } catch {
+                    writeError = error
+                    break
+                }
+            }
+
+            var saved = false
+            if writeError == nil {
+                do {
+                    try persistence.save(snapshotItems)
+                    saved = true
+                    state.lastSaveSucceeded = true
+                    state.lastSavedFilenames = snapshotFilenames
+                } catch {
+                    writeError = error
+                    state.lastSaveSucceeded = false
+                }
+            } else {
+                state.lastSaveSucceeded = false
+            }
+
+            if saved, shouldSweep {
+                let keep = referenced.union(state.lastSavedFilenames)
+                do {
+                    try persistence.removeOrphanImages(keeping: keep)
+                } catch {
+                    writeError = error
+                }
+            }
+
+            let durableImages = writtenImages
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                // Only drop cached pending bytes after the image is durable on disk.
+                for name in durableImages {
+                    self.pendingImageData.removeValue(forKey: name)
+                }
+                guard revision == self.persistRevision else { return }
+                self.lastPersistSucceeded = saved
+                if let writeError { self.lastError = writeError }
+            }
+        }
     }
 
     private func removeOrphanImages() {
         guard let persistence, !isOrphanSweepDisabled else { return }
         let referenced = Set((items + (undoSnapshot ?? [])).compactMap(\.imageFilename))
-        do {
-            try persistence.removeOrphanImages(keeping: referenced)
-        } catch {
-            lastError = error
+        if persistSynchronously {
+            do {
+                try persistence.removeOrphanImages(keeping: referenced)
+            } catch {
+                lastError = error
+            }
+            return
+        }
+        let state = queueState
+        persistenceQueue.async { [weak self] in
+            guard state.lastSaveSucceeded else { return }
+            let keep = referenced.union(state.lastSavedFilenames)
+            do {
+                try persistence.removeOrphanImages(keeping: keep)
+            } catch {
+                Task { @MainActor [weak self] in self?.lastError = error }
+            }
         }
     }
 }

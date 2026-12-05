@@ -28,8 +28,10 @@ enum PanelPositioner {
     static func caretRect() -> CGRect? {
         guard AXIsProcessTrusted(), let primary = NSScreen.screens.first else { return nil }
         let systemWide = AXUIElementCreateSystemWide()
-        guard let element: AXUIElement = copyAttribute(systemWide, kAXFocusedUIElementAttribute),
-              let range: AXValue = copyAttribute(element, kAXSelectedTextRangeAttribute) else { return nil }
+        AXUIElementSetMessagingTimeout(systemWide, 0.05)
+        guard let element: AXUIElement = copyAttribute(systemWide, kAXFocusedUIElementAttribute) else { return nil }
+        AXUIElementSetMessagingTimeout(element, 0.05)
+        guard let range: AXValue = copyAttribute(element, kAXSelectedTextRangeAttribute) else { return nil }
 
         var queryRange = range
         var cfRange = CFRange(location: 0, length: 0)

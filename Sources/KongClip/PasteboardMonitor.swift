@@ -14,12 +14,28 @@ final class PasteboardMonitor {
         NSPasteboard.PasteboardType(UTType.gif.identifier)
     ]
     private static let maxImageFileBytes = 40 * 1024 * 1024
+    private static let maxQueuedBytes = 60 * 1024 * 1024
+    private static let maxQueuedItems = 8
+    private static let fileJobFloorBytes = 2 * 1024 * 1024
+    private static let offMainTextThreshold = 10_000
+    private static let offMainRichThreshold = 50_000
+
+    private struct WorkItem {
+        let snapshot: PasteboardSnapshot
+        let imageFileURL: URL?
+        let changeCount: Int
+        let capturedAt: Date
+        let clearGen: Int
+        let estimatedBytes: Int
+    }
 
     private let store: ClipStore
     private let pasteboard: NSPasteboard
     private var timer: Timer?
     private var lastChangeCount: Int
-    private var inFlightTasks: [UUID: Task<Void, Never>] = [:]
+    private var pendingQueue: [WorkItem] = []
+    private var queuedBytes = 0
+    private var workerTask: Task<Void, Never>?
 
     init(store: ClipStore, pasteboard: NSPasteboard = .general) {
         self.store = store
@@ -41,13 +57,15 @@ final class PasteboardMonitor {
     func stop() {
         timer?.invalidate()
         timer = nil
-        for task in inFlightTasks.values { task.cancel() }
-        inFlightTasks.removeAll()
+        workerTask?.cancel()
+        workerTask = nil
+        pendingQueue.removeAll()
+        queuedBytes = 0
     }
 
     isolated deinit {
         timer?.invalidate()
-        for task in inFlightTasks.values { task.cancel() }
+        workerTask?.cancel()
     }
 
     private func poll() {
@@ -63,40 +81,83 @@ final class PasteboardMonitor {
 
         let capturedAt = store.currentDate
         let clearGen = store.clearGeneration
-        let (snapshot, imageFileURL) = readSnapshot(types: types, source: source)
+        var (snapshot, imageFileURL) = readSnapshot(types: types, source: source)
         guard pasteboard.changeCount == changeCount else { return }
 
-        if snapshot.imageData != nil || imageFileURL != nil {
-            let classifier = store.classifier
-            let store = self.store
-            let taskID = UUID()
-            let maxBytes = Self.maxImageFileBytes
-            inFlightTasks[taskID] = Task.detached(priority: .userInitiated) { [weak self] in
-                var resolvedSnapshot = snapshot
-                if let imageFileURL {
-                    if let data = Self.readBoundedRegularFile(at: imageFileURL, maxBytes: maxBytes) {
-                        resolvedSnapshot.imageData = data
-                        resolvedSnapshot.imageTitle = imageFileURL.lastPathComponent
-                    }
-                }
-                guard !Task.isCancelled, let clip = classifier.classify(resolvedSnapshot) else {
-                    await MainActor.run { _ = self?.inFlightTasks.removeValue(forKey: taskID) }
-                    return
-                }
-                await MainActor.run {
-                    _ = self?.inFlightTasks.removeValue(forKey: taskID)
-                    let isImage: Bool
-                    if case .image = clip.kind { isImage = true } else { isImage = false }
-                    guard !Task.isCancelled,
-                          store.clearGeneration == clearGen,
-                          store.shouldCapture(changeCount: changeCount),
-                          store.privacyFilter.allows(resolvedSnapshot),
-                          (!isImage || store.captureImages) else { return }
-                    store.ingest(clip, sourceBundleID: resolvedSnapshot.sourceBundleID, capturedAt: capturedAt)
-                }
-            }
+        // Strip oversized rich payloads before queueing so one huge copy cannot blow the memory budget.
+        let maxRich = store.classifier.maxRichDataBytes
+        if let rtf = snapshot.rtfData, rtf.count > maxRich { snapshot.rtfData = nil }
+        if let html = snapshot.htmlData, html.count > maxRich { snapshot.htmlData = nil }
+        if let img = snapshot.imageData, img.count > Self.maxImageFileBytes { snapshot.imageData = nil }
+
+        let needsOffMain = snapshot.imageData != nil
+            || imageFileURL != nil
+            || (snapshot.string?.count ?? 0) > Self.offMainTextThreshold
+            || (snapshot.rtfData?.count ?? 0) > Self.offMainRichThreshold
+            || (snapshot.htmlData?.count ?? 0) > Self.offMainRichThreshold
+
+        if needsOffMain {
+            let payloadBytes = (snapshot.imageData?.count ?? 0)
+                + (snapshot.string?.utf8.count ?? 0)
+                + (snapshot.rtfData?.count ?? 0)
+                + (snapshot.htmlData?.count ?? 0)
+            let estimated = imageFileURL != nil ? max(payloadBytes, Self.fileJobFloorBytes) : payloadBytes
+            guard estimated <= Self.maxQueuedBytes else { return }
+            enqueueWork(WorkItem(
+                snapshot: snapshot,
+                imageFileURL: imageFileURL,
+                changeCount: changeCount,
+                capturedAt: capturedAt,
+                clearGen: clearGen,
+                estimatedBytes: estimated
+            ))
         } else {
             store.capture(snapshot, changeCount: changeCount)
+        }
+    }
+
+    private func enqueueWork(_ item: WorkItem) {
+        // Bound queued memory and item count by dropping oldest queued work when backlogged.
+        while !pendingQueue.isEmpty && (pendingQueue.count >= Self.maxQueuedItems || queuedBytes + item.estimatedBytes > Self.maxQueuedBytes) {
+            let dropped = pendingQueue.removeFirst()
+            queuedBytes = max(0, queuedBytes - dropped.estimatedBytes)
+        }
+        pendingQueue.append(item)
+        queuedBytes += item.estimatedBytes
+        drainQueueIfNeeded()
+    }
+
+    private func drainQueueIfNeeded() {
+        guard workerTask == nil, !pendingQueue.isEmpty else { return }
+        let item = pendingQueue.removeFirst()
+        queuedBytes = max(0, queuedBytes - item.estimatedBytes)
+        let classifier = store.classifier
+        let maxBytes = Self.maxImageFileBytes
+
+        workerTask = Task.detached(priority: .userInitiated) { [weak self] in
+            var resolvedSnapshot = item.snapshot
+            if let imageFileURL = item.imageFileURL {
+                if let data = Self.readBoundedRegularFile(at: imageFileURL, maxBytes: maxBytes) {
+                    resolvedSnapshot.imageData = data
+                    resolvedSnapshot.imageTitle = imageFileURL.lastPathComponent
+                }
+            }
+            let clip = Task.isCancelled ? nil : classifier.classify(resolvedSnapshot)
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.workerTask = nil
+                if !Task.isCancelled, let clip {
+                    let isImage: Bool
+                    if case .image = clip.kind { isImage = true } else { isImage = false }
+                    if self.store.clearGeneration == item.clearGen,
+                       self.store.shouldCapture(changeCount: item.changeCount),
+                       self.store.privacyFilter.allows(resolvedSnapshot),
+                       (!isImage || self.store.captureImages) {
+                        self.store.ingest(clip, sourceBundleID: resolvedSnapshot.sourceBundleID, capturedAt: item.capturedAt)
+                    }
+                }
+                self.drainQueueIfNeeded()
+            }
         }
     }
 
@@ -121,9 +182,16 @@ final class PasteboardMonitor {
             }
         }
 
+        var text = pasteboard.string(forType: .string)
+        if text == nil, typeSet.contains(NSPasteboard.PasteboardType.URL.rawValue),
+           let rawURL = pasteboard.string(forType: .URL),
+           ClipClassifier.webURL(from: rawURL) != nil {
+            text = rawURL
+        }
+
         let snapshot = PasteboardSnapshot(
             types: types,
-            string: pasteboard.string(forType: .string),
+            string: text,
             rtfData: pasteboard.data(forType: .rtf),
             htmlData: pasteboard.data(forType: .html),
             imageData: imageData,

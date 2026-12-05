@@ -40,16 +40,18 @@ struct SettingsServices {
     var registerShortcut: (HotKeyShortcut) -> Bool
     var suspendHotKey: () -> Void
     var resumeHotKey: () -> Bool
+    var activeShortcut: () -> HotKeyShortcut?
     var isAccessibilityTrusted: () -> Bool
     var loginItemStatus: () -> LoginItemStatus
     var setLaunchAtLogin: (Bool) throws -> Void
-    var storageUsage: () -> StorageUsage?
+    var storageUsage: @Sendable () -> StorageUsage?
 
     static func live(hotKeyManager: HotKeyManager, persistence: HistoryPersistence?) -> SettingsServices {
         SettingsServices(
             registerShortcut: { hotKeyManager.register(shortcut: $0) },
             suspendHotKey: { hotKeyManager.suspend() },
             resumeHotKey: { hotKeyManager.resume() },
+            activeShortcut: { hotKeyManager.activeShortcut },
             isAccessibilityTrusted: { AXIsProcessTrusted() },
             loginItemStatus: {
                 switch SMAppService.mainApp.status {
@@ -90,11 +92,14 @@ final class SettingsModel: ObservableObject {
     @Published var clearError: String?
     @Published private(set) var storageUsage: StorageUsage?
     @Published var shortcutError: String?
+    @Published private(set) var activeShortcut: HotKeyShortcut?
     @Published private(set) var isRecording = false
     @Published private(set) var pendingModifiers: UInt32 = 0
     @Published var bundleIDDraft = ""
     @Published var bundleIDError: String?
 
+    private var isWindowVisible = false
+    private var storageRefreshTask: Task<Void, Never>?
     private var keyMonitor: Any?
     private var appInfoCache: [String: IgnoredAppInfo] = [:]
     private var cancellables: Set<AnyCancellable> = []
@@ -103,6 +108,7 @@ final class SettingsModel: ObservableObject {
         self.settings = settings
         self.store = store
         self.services = services
+        self.activeShortcut = services.activeShortcut()
         settings.objectWillChange
             .merge(with: store.objectWillChange)
             .sink { [weak self] _ in self?.objectWillChange.send() }
@@ -110,10 +116,25 @@ final class SettingsModel: ObservableObject {
         store.$items
             .dropFirst()
             .debounce(for: .milliseconds(300), scheduler: RunLoop.main)
-            .sink { [weak self] _ in self?.refreshStorage() }
+            .sink { [weak self] _ in
+                guard let self, self.isWindowVisible else { return }
+                self.refreshStorage()
+            }
             .store(in: &cancellables)
-        refreshSystemStatus()
-        refreshStorage()
+    }
+
+    var hasActiveShortcut: Bool { activeShortcut != nil }
+
+    func setWindowVisible(_ visible: Bool) {
+        isWindowVisible = visible
+        if visible {
+            activeShortcut = services.activeShortcut()
+            refreshSystemStatus()
+            refreshStorage()
+        } else {
+            storageRefreshTask?.cancel()
+            storageRefreshTask = nil
+        }
     }
 
     var snapshot: SettingsSnapshot {
@@ -155,7 +176,9 @@ final class SettingsModel: ObservableObject {
     // MARK: Shortcut recording
 
     var recorderLabel: String {
-        guard isRecording else { return snapshot.shortcut.displayString }
+        guard isRecording else {
+            return activeShortcut?.displayString ?? "Unavailable"
+        }
         let glyphs = HotKeyShortcut(keyCode: 0, carbonModifiers: pendingModifiers).modifierGlyphs
         return glyphs.isEmpty ? "Type Shortcut" : glyphs
     }
@@ -166,6 +189,7 @@ final class SettingsModel: ObservableObject {
         pendingModifiers = 0
         isRecording = true
         services.suspendHotKey()
+        activeShortcut = services.activeShortcut()
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { [weak self] event in
             guard let self else { return event }
             return self.handleRecording(event)
@@ -178,8 +202,18 @@ final class SettingsModel: ObservableObject {
         keyMonitor = nil
         isRecording = false
         pendingModifiers = 0
-        if resume, !services.resumeHotKey() {
-            shortcutError = "Couldn't re-register \(snapshot.shortcut.displayString). Choose another shortcut."
+        if resume {
+            let resumed = services.resumeHotKey()
+            activeShortcut = services.activeShortcut()
+            if !resumed {
+                shortcutError = "Couldn't re-register \(snapshot.shortcut.displayString). Choose another shortcut."
+            } else if let active = activeShortcut, active != snapshot.shortcut {
+                shortcutError = "\(snapshot.shortcut.displayString) is unavailable; using \(active.displayString) for this session."
+            } else if activeShortcut == nil {
+                shortcutError = "\(snapshot.shortcut.displayString) could not be registered."
+            }
+        } else {
+            activeShortcut = services.activeShortcut()
         }
     }
 
@@ -205,23 +239,37 @@ final class SettingsModel: ObservableObject {
 
     private func apply(_ shortcut: HotKeyShortcut) {
         if let problem = shortcut.validationError {
-            shortcutError = problem
-            _ = services.resumeHotKey()
+            let resumed = services.resumeHotKey()
+            activeShortcut = services.activeShortcut()
+            shortcutError = resumed ? problem : "\(problem) Previous shortcut could not be restored."
             return
         }
         guard services.registerShortcut(shortcut) else {
-            shortcutError = "\(shortcut.displayString) is in use by macOS or another app."
-            _ = services.resumeHotKey()
+            let resumed = services.resumeHotKey()
+            activeShortcut = services.activeShortcut()
+            shortcutError = resumed
+                ? "\(shortcut.displayString) is in use by macOS or another app."
+                : "\(shortcut.displayString) is in use, and the previous shortcut could not be restored."
             return
         }
         shortcutError = nil
         snapshot.shortcut = shortcut
+        activeShortcut = services.activeShortcut()
     }
 
     // MARK: Storage
 
     func refreshStorage() {
-        storageUsage = services.storageUsage()
+        storageRefreshTask?.cancel()
+        let measure = services.storageUsage
+        storageRefreshTask = Task.detached(priority: .utility) { [weak self] in
+            let usage = measure()
+            guard !Task.isCancelled else { return }
+            await MainActor.run { [weak self] in
+                guard let self, !Task.isCancelled else { return }
+                self.storageUsage = usage
+            }
+        }
     }
 
     func revealStorageInFinder() {

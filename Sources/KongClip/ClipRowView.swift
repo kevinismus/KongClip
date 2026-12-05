@@ -47,15 +47,18 @@ struct RowActionButton: View {
 struct ClipRowView: View {
     let item: ClipItem
     let isSelected: Bool
-    let isHovered: Bool
     var pastePlainByDefault = false
-    let thumbnail: NSImage?
-    let onHover: (Bool) -> Void
+    let cachedThumbnail: NSImage?
+    let loadThumbnail: () async -> NSImage?
     let onActivate: (Bool) -> Void
     let onTogglePin: () -> Void
     let onDelete: () -> Void
 
+    @State private var isHovered = false
+    @State private var loadedThumbnail: NSImage?
+
     private var tag: ClipKindTag { ClipKindTag(item.kind) }
+    private var thumbnail: NSImage? { cachedThumbnail ?? loadedThumbnail }
 
     var body: some View {
         Group {
@@ -68,9 +71,17 @@ struct ClipRowView: View {
         .frame(height: PanelMetrics.rowHeight(tag))
         .background(RoundedRectangle(cornerRadius: PanelMetrics.rowRadius, style: .continuous).fill(rowBackground))
         .contentShape(RoundedRectangle(cornerRadius: PanelMetrics.rowRadius, style: .continuous))
-        .onHover(perform: onHover)
+        .onHover { isHovered = $0 }
         .onTapGesture {
             onActivate(NSEvent.modifierFlags.contains(.shift) != pastePlainByDefault)
+        }
+        .task(id: item.imageFilename) {
+            guard item.imageFilename != nil else {
+                loadedThumbnail = nil
+                return
+            }
+            if cachedThumbnail != nil { return }
+            loadedThumbnail = await loadThumbnail()
         }
         .contextMenu {
             Button("Paste") { onActivate(false) }

@@ -7,6 +7,15 @@ import SwiftUI
 
 @MainActor
 final class PanelController {
+    private struct PreviewKey: Equatable {
+        let itemID: UUID
+        let filename: String
+        let panelFrame: CGRect
+        let visibleFrame: CGRect
+        let appearance: NSAppearance.Name?
+        let hasFullImage: Bool
+    }
+
     private let store: ClipStore
     private let settings: AppSettings
     private let model: PanelViewModel
@@ -15,6 +24,8 @@ final class PanelController {
     private let hostingView: NSHostingView<ClipboardPanelView>
     private var state: PanelState = .hidden
     private var isClosing = false
+    private var lastPreviewKey: PreviewKey?
+    private var previewLoadTask: Task<Void, Never>?
     private var cancellables: Set<AnyCancellable> = []
     var openSettings: () -> Void = {}
 
@@ -27,7 +38,11 @@ final class PanelController {
     init(store: ClipStore, settings: AppSettings) {
         self.store = store
         self.settings = settings
-        self.model = PanelViewModel(store: store, isAccessibilityTrusted: AXIsProcessTrusted())
+        self.model = PanelViewModel(
+            store: store,
+            isAccessibilityTrusted: AXIsProcessTrusted(),
+            autoPasteEnabled: settings.snapshot.autoPaste
+        )
         let size = CGSize(width: PanelMetrics.width, height: PanelMetrics.maxHeight)
         self.panel = FloatingPanel(contentRect: CGRect(origin: .zero, size: size))
         self.hostingView = NSHostingView(rootView: ClipboardPanelView(model: model))
@@ -41,14 +56,27 @@ final class PanelController {
             self.hide(restoreFocus: false)
         }
 
-        store.objectWillChange
-            .merge(with: model.objectWillChange)
-            .receive(on: RunLoop.main)
-            .sink { [weak self] _ in
-                self?.resizeKeepingTop()
-                self?.syncImagePreview()
-            }
-            .store(in: &cancellables)
+        Publishers.Merge4(
+            store.$items.map { _ in () }.eraseToAnyPublisher(),
+            store.$searchQuery.map { _ in () }.eraseToAnyPublisher(),
+            model.$isAccessibilityTrusted.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+            model.$autoPasteEnabled.removeDuplicates().map { _ in () }.eraseToAnyPublisher()
+        )
+        .receive(on: RunLoop.main)
+        .sink { [weak self] _ in
+            self?.resizeKeepingTop()
+        }
+        .store(in: &cancellables)
+
+        Publishers.Merge(
+            store.$selectedID.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+            store.$items.map { _ in () }.eraseToAnyPublisher()
+        )
+        .receive(on: RunLoop.main)
+        .sink { [weak self] _ in
+            self?.syncImagePreview()
+        }
+        .store(in: &cancellables)
 
         NotificationCenter.default.publisher(for: NSWindow.didMoveNotification, object: panel)
             .merge(with: NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification))
@@ -67,6 +95,7 @@ final class PanelController {
         panel.appearance = appearance
         imagePreviewPanel.appearance = appearance
         model.pastePlainByDefault = snapshot.defaultPastePlainText
+        model.autoPasteEnabled = snapshot.autoPaste
         syncImagePreview()
     }
 
@@ -84,6 +113,7 @@ final class PanelController {
         let previousApp = frontmost?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : frontmost
         store.pruneExpired()
         model.isAccessibilityTrusted = AXIsProcessTrusted()
+        model.autoPasteEnabled = settings.snapshot.autoPaste
         store.searchQuery = ""
         store.resetSelection()
         model.openNonce &+= 1
@@ -102,10 +132,12 @@ final class PanelController {
         guard case let .visible(previousApp) = state else { return }
         isClosing = true
         state = .hidden
+        previewLoadTask?.cancel()
+        previewLoadTask = nil
+        lastPreviewKey = nil
         imagePreviewPanel.hide()
         panel.orderOut(nil)
         model.dismissToast()
-        model.hoveredID = nil
         isClosing = false
         if restoreFocus { previousApp?.activate(options: []) }
     }
@@ -113,6 +145,13 @@ final class PanelController {
     private func paste(_ item: ClipItem, plainTextOnly: Bool) {
         guard case let .visible(previousApp) = state else { return }
         guard let expectedChangeCount = PastePerformer(store: store).write(item, plainTextOnly: plainTextOnly) else {
+            if case .image = item.kind, !plainTextOnly {
+                model.showToast(
+                    PanelViewModel.Toast(message: "Image file is no longer available", showsUndo: false),
+                    duration: .seconds(2)
+                )
+                return
+            }
             hide(restoreFocus: true)
             return
         }
@@ -143,6 +182,12 @@ final class PanelController {
             }
             return true
         }
+
+        // Let the search field editor handle IME composition (candidate navigation, Return, Esc).
+        if let fieldEditor = panel.firstResponder as? NSTextView, fieldEditor.hasMarkedText() {
+            return false
+        }
+
         switch Int(event.keyCode) {
         case kVK_UpArrow:
             store.moveSelection(delta: -1)
@@ -182,26 +227,58 @@ final class PanelController {
         }
         panel.setFrame(frame, display: true)
         panel.invalidateShadow()
+        syncImagePreview()
     }
 
     private func syncImagePreview() {
         guard isVisible,
               settings.snapshot.showImagePreviewPopover,
               let item = store.selectedItem,
-              case let .image(_, width, height, _, format) = item.kind,
+              case let .image(filename, width, height, _, format) = item.kind,
               let visibleFrame = (panel.screen ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame else {
+            previewLoadTask?.cancel()
+            previewLoadTask = nil
+            lastPreviewKey = nil
             imagePreviewPanel.hide()
             return
         }
-        let image = model.previewImage(for: item)
+
+        let cachedFull = model.cachedPreviewImage(for: item)
+        let key = PreviewKey(
+            itemID: item.id,
+            filename: filename,
+            panelFrame: panel.frame,
+            visibleFrame: visibleFrame,
+            appearance: imagePreviewPanel.appearance?.name,
+            hasFullImage: cachedFull != nil
+        )
+        if key == lastPreviewKey, imagePreviewPanel.isVisible { return }
+        lastPreviewKey = key
+
+        let displayImage = cachedFull ?? model.cachedThumbnail(for: item)
         imagePreviewPanel.show(
-            image: image,
+            image: displayImage,
             title: item.displayTitle,
             metadata: "\(width) × \(height) · \(format.uppercased())",
             imagePixelSize: CGSize(width: width, height: height),
             beside: panel.frame,
             in: visibleFrame
         )
+
+        previewLoadTask?.cancel()
+        previewLoadTask = nil
+        if cachedFull == nil {
+            let expectedID = item.id
+            previewLoadTask = Task { [weak self] in
+                guard let self else { return }
+                let loaded = await self.model.loadPreviewImage(for: item)
+                guard !Task.isCancelled,
+                      self.isVisible,
+                      self.store.selectedID == expectedID,
+                      loaded != nil else { return }
+                self.syncImagePreview()
+            }
+        }
     }
 
     private func focusSearchField() {
