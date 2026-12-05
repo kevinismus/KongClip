@@ -1,45 +1,66 @@
-import SwiftUI
+import AppKit
 import KongClipCore
+import SwiftUI
 
-extension Color {
-    init(hex: UInt32, opacity: Double = 1) {
-        self.init(
-            .sRGB,
-            red: Double((hex >> 16) & 0xFF) / 255,
-            green: Double((hex >> 8) & 0xFF) / 255,
-            blue: Double(hex & 0xFF) / 255,
-            opacity: opacity
-        )
+struct VisualEffectBackdrop: NSViewRepresentable {
+    var material: NSVisualEffectView.Material = .popover
+    var blendingMode: NSVisualEffectView.BlendingMode = .behindWindow
+    var cornerRadius: CGFloat = PanelMetrics.windowRadius
+
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = material
+        view.blendingMode = blendingMode
+        view.state = .active
+        view.isEmphasized = true
+        view.wantsLayer = true
+        view.layer?.cornerRadius = cornerRadius
+        view.layer?.cornerCurve = .continuous
+        view.layer?.masksToBounds = true
+        return view
+    }
+
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {
+        view.material = material
+        view.blendingMode = blendingMode
+        view.state = .active
+        view.isEmphasized = true
+        view.layer?.cornerRadius = cornerRadius
     }
 }
 
 enum Palette {
-    static let window = Color(hex: 0xFFFFFF)
-    static let surface = Color(hex: 0xF7F5F8)
-    static let row = Color(hex: 0xF8F6F9)
-    static let rowHover = Color(hex: 0xF1EEF4)
-    static let imageFallback = Color(hex: 0xD8D8D8)
-    static let ink = Color(hex: 0x333333)
-    static let inkSecondary = Color(hex: 0x777777)
-    static let inkFaint = Color(hex: 0xAAAAAA)
-    static let inverse = Color.white
-    static let hairline = Color(hex: 0xEEEEEE)
-    static let neutralBorder = Color(hex: 0xDDDDDD)
-    static let accentBlue = Color(hex: 0x007AFF)
-    static let accentSlate = Color(hex: 0x6295B6)
+    static let windowFallback = Color(nsColor: .windowBackgroundColor)
+    static let surface = Color(nsColor: .controlBackgroundColor).opacity(0.65)
+    static let stripSurface = Color(nsColor: .quaternaryLabelColor).opacity(0.18)
+    static let row = Color.clear
+    static let rowHover = Color(nsColor: .labelColor).opacity(0.06)
+    static let codeFill = Color(nsColor: .labelColor).opacity(0.06)
+    static let codeSelectedFill = Color(nsColor: .alternateSelectedControlTextColor).opacity(0.18)
+    static let imageFallback = Color(nsColor: .quaternaryLabelColor).opacity(0.35)
+    static let ink = Color(nsColor: .labelColor)
+    static let inkSecondary = Color(nsColor: .secondaryLabelColor)
+    static let inkFaint = Color(nsColor: .tertiaryLabelColor)
+    static let selectedFill = Color(nsColor: .selectedContentBackgroundColor)
+    static let selectedInk = Color(nsColor: .alternateSelectedControlTextColor)
+    static let link = Color(nsColor: .linkColor)
+    static let hairline = Color(nsColor: .separatorColor)
+    static let neutralBorder = Color(nsColor: .separatorColor)
+    static let buttonFill = Color(nsColor: .controlColor)
+    static let accent = Color.accentColor
 }
 
 enum PanelMetrics {
     static let width: CGFloat = 448
     static let maxHeight: CGFloat = 540
-    static let windowRadius: CGFloat = 20
-    static let rowRadius: CGFloat = 10
-    static let headerHeight: CGFloat = 54
-    static let footerHeight: CGFloat = 38
+    static let windowRadius: CGFloat = 16
+    static let rowRadius: CGFloat = 8
+    static let headerHeight: CGFloat = 52
+    static let footerHeight: CGFloat = 36
     static let accessibilityStripHeight: CGFloat = 36
     static let listPadding: CGFloat = 8
     static let childGap: CGFloat = 2
-    static let rowGap: CGFloat = 4
+    static let rowGap: CGFloat = 2
     static let sectionLabelHeight: CGFloat = 22
     static let dividerHeight: CGFloat = 13
     static let emptyStateHeight: CGFloat = 122
@@ -47,10 +68,10 @@ enum PanelMetrics {
 
     static func rowHeight(_ kind: ClipKindTag) -> CGFloat {
         switch kind {
-        case .text: 41
-        case .url: 57
-        case .code: 44
-        case .image: 58
+        case .text: 40
+        case .url: 54
+        case .code: 42
+        case .image: 56
         }
     }
 

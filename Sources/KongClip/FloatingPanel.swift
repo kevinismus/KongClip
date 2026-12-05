@@ -20,7 +20,6 @@ final class FloatingPanel: NSPanel {
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
         animationBehavior = .utilityWindow
-        appearance = NSAppearance(named: .aqua)
     }
 
     override var canBecomeKey: Bool { true }

@@ -4,7 +4,7 @@ import SwiftUI
 
 @MainActor
 enum PreviewRenderer {
-    static func render(to outputURL: URL) throws {
+    static func render(to outputURL: URL, appearanceName: NSAppearance.Name? = nil) throws {
         let now = Date()
         let store = ClipStore(persistence: nil, now: { now })
         let items = sampleItems(now: now)
@@ -25,7 +25,9 @@ enum PreviewRenderer {
         )
         window.isOpaque = false
         window.backgroundColor = .clear
-        window.appearance = NSAppearance(named: .aqua)
+        if let appearanceName {
+            window.appearance = NSAppearance(named: appearanceName)
+        }
         window.contentView = hostingView
         window.orderFrontRegardless()
 

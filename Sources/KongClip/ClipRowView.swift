@@ -2,57 +2,24 @@ import AppKit
 import KongClipCore
 import SwiftUI
 
-struct TextLinesIcon: Shape {
-    func path(in rect: CGRect) -> Path {
-        let scale = rect.width / 24
-        var path = Path()
-        for (y, endX) in [(7.0, 20.0), (12.0, 16.0), (17.0, 12.0)] {
-            path.move(to: CGPoint(x: rect.minX + 4 * scale, y: rect.minY + y * scale))
-            path.addLine(to: CGPoint(x: rect.minX + endX * scale, y: rect.minY + y * scale))
-        }
-        return path
-    }
-}
-
-struct CodeBracketsIcon: Shape {
-    func path(in rect: CGRect) -> Path {
-        let scale = rect.width / 24
-        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
-            CGPoint(x: rect.minX + x * scale, y: rect.minY + y * scale)
-        }
-        var path = Path()
-        path.addLines([point(16, 18), point(22, 12), point(16, 6)])
-        path.addLines([point(8, 6), point(2, 12), point(8, 18)])
-        return path
-    }
-}
-
 struct ClipTypeIcon: View {
     let kind: ClipKindTag
     let color: Color
 
     var body: some View {
-        Group {
-            switch kind {
-            case .text:
-                TextLinesIcon()
-                    .stroke(color, style: StrokeStyle(lineWidth: 1.75 * 16 / 24, lineCap: .round))
-            case .url:
-                symbol("link")
-            case .code:
-                CodeBracketsIcon()
-                    .stroke(color, style: StrokeStyle(lineWidth: 1.75 * 16 / 24, lineCap: .round, lineJoin: .round))
-            case .image:
-                symbol("photo")
-            }
-        }
-        .frame(width: 16, height: 16)
-    }
-
-    private func symbol(_ name: String) -> some View {
-        Image(systemName: name)
+        Image(systemName: symbolName)
             .font(.system(size: 13, weight: .regular))
             .foregroundStyle(color)
+            .frame(width: 16, height: 16)
+    }
+
+    private var symbolName: String {
+        switch kind {
+        case .text: "text.alignleft"
+        case .url: "link"
+        case .code: "chevron.left.forwardslash.chevron.right"
+        case .image: "photo"
+        }
     }
 }
 
@@ -65,11 +32,11 @@ struct PinButton: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: "pin")
+            Image(systemName: isPinned ? "pin.fill" : "pin")
                 .font(.system(size: 11, weight: .regular))
                 .foregroundStyle(foreground)
                 .frame(width: 22, height: 22)
-                .background(RoundedRectangle(cornerRadius: 6).fill(background))
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(background))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -80,14 +47,14 @@ struct PinButton: View {
     }
 
     private var foreground: Color {
-        if isRowSelected { return isHovered || isPinned ? Palette.inverse : Palette.inverse.opacity(0.85) }
+        if isRowSelected { return isHovered || isPinned ? Palette.selectedInk : Palette.selectedInk.opacity(0.85) }
         if isHovered { return Palette.ink }
         return isPinned ? Palette.inkSecondary : Palette.inkFaint
     }
 
     private var background: Color {
         guard isHovered else { return .clear }
-        return isRowSelected ? Color.white.opacity(0.2) : Color.black.opacity(0.06)
+        return isRowSelected ? Palette.selectedInk.opacity(0.2) : Palette.rowHover
     }
 }
 
@@ -105,13 +72,13 @@ struct ClipRowView: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            ClipTypeIcon(kind: tag, color: isSelected ? Palette.inverse : Palette.inkSecondary)
+            ClipTypeIcon(kind: tag, color: isSelected ? Palette.selectedInk : Palette.inkSecondary)
             content
                 .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 6) {
                 Text(timeLabel)
                     .font(.system(size: 10))
-                    .foregroundStyle(isSelected ? Palette.inverse.opacity(0.8) : Palette.inkFaint)
+                    .foregroundStyle(isSelected ? Palette.selectedInk.opacity(0.8) : Palette.inkFaint)
                     .lineLimit(1)
                     .fixedSize()
                 PinButton(
@@ -123,7 +90,7 @@ struct ClipRowView: View {
             }
             .padding(.leading, 4)
         }
-        .padding(.horizontal, 13)
+        .padding(.horizontal, 12)
         .frame(height: PanelMetrics.rowHeight(tag))
         .background(RoundedRectangle(cornerRadius: PanelMetrics.rowRadius, style: .continuous).fill(rowBackground))
         .contentShape(RoundedRectangle(cornerRadius: PanelMetrics.rowRadius, style: .continuous))
@@ -136,7 +103,7 @@ struct ClipRowView: View {
     }
 
     private var rowBackground: Color {
-        if isSelected { return Palette.accentBlue }
+        if isSelected { return Palette.selectedFill }
         return isHovered ? Palette.rowHover : Palette.row
     }
 
@@ -149,7 +116,7 @@ struct ClipRowView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(urlString)
                     .font(.system(size: 13))
-                    .foregroundStyle(isSelected ? Palette.inverse : Palette.accentSlate)
+                    .foregroundStyle(isSelected ? Palette.selectedInk : Palette.link)
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .frame(height: 18)
@@ -158,7 +125,7 @@ struct ClipRowView: View {
         case .code:
             Text(item.displayTitle)
                 .font(.system(size: 12, design: .monospaced))
-                .foregroundStyle(isSelected ? Palette.inverse : Palette.ink)
+                .foregroundStyle(isSelected ? Palette.selectedInk : Palette.ink)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .frame(height: 18)
@@ -166,8 +133,8 @@ struct ClipRowView: View {
                 .padding(.vertical, 2)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(
-                    RoundedRectangle(cornerRadius: 4)
-                        .fill(isSelected ? Color.white.opacity(0.18) : Color.black.opacity(0.04))
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(isSelected ? Palette.codeSelectedFill : Palette.codeFill)
                 )
         case .image:
             HStack(spacing: 10) {
@@ -191,26 +158,26 @@ struct ClipRowView: View {
             }
         }
         .frame(width: 56, height: 36)
-        .clipShape(RoundedRectangle(cornerRadius: 4))
+        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 4)
-                .strokeBorder(isSelected ? Color.white.opacity(0.35) : Palette.neutralBorder, lineWidth: 1)
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .strokeBorder(isSelected ? Palette.selectedInk.opacity(0.35) : Palette.neutralBorder, lineWidth: 1)
         )
     }
 
     private func primaryText(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 13.5, weight: isSelected ? .medium : .regular))
-            .foregroundStyle(isSelected ? Palette.inverse : Palette.ink)
+            .font(.system(size: 13, weight: isSelected ? .medium : .regular))
+            .foregroundStyle(isSelected ? Palette.selectedInk : Palette.ink)
             .lineLimit(1)
             .truncationMode(.tail)
-            .frame(height: 19)
+            .frame(height: 18)
     }
 
     private func subText(_ text: String) -> some View {
         Text(text)
             .font(.system(size: 11))
-            .foregroundStyle(isSelected ? Palette.inverse.opacity(0.82) : Palette.inkSecondary)
+            .foregroundStyle(isSelected ? Palette.selectedInk.opacity(0.82) : Palette.inkSecondary)
             .lineLimit(1)
             .truncationMode(.tail)
             .frame(height: 15)
