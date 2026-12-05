@@ -65,7 +65,7 @@ enum PanelMetrics {
         case .text: 28
         case .code: 28
         case .url: 38
-        case .image: 40
+        case .image: 86
         }
     }
 

@@ -7,6 +7,7 @@ struct RowActionButton: View {
     let isActive: Bool
     let isRowSelected: Bool
     let isVisible: Bool
+    let overImage: Bool
     let helpText: String
     let accessibilityText: String
     let action: () -> Void
@@ -30,6 +31,7 @@ struct RowActionButton: View {
     }
 
     private var foreground: Color {
+        if overImage { return isHovered || isActive ? Color.white : Color.white.opacity(0.88) }
         if isRowSelected { return isHovered || isActive ? Palette.selectedInk : Palette.selectedInk.opacity(0.8) }
         if isHovered { return Palette.ink }
         return isActive ? Palette.inkSecondary : Palette.inkFaint
@@ -37,6 +39,7 @@ struct RowActionButton: View {
 
     private var background: Color {
         guard isHovered else { return .clear }
+        if overImage { return Color.white.opacity(0.22) }
         return isRowSelected ? Palette.selectedInk.opacity(0.2) : Palette.rowHover
     }
 }
@@ -54,35 +57,13 @@ struct ClipRowView: View {
     private var tag: ClipKindTag { ClipKindTag(item.kind) }
 
     var body: some View {
-        HStack(spacing: 8) {
-            content
-                .frame(maxWidth: .infinity, alignment: .leading)
-            if isHovered || isSelected || item.isPinned {
-                HStack(spacing: 2) {
-                    RowActionButton(
-                        symbol: item.isPinned ? "pin.fill" : "pin",
-                        isActive: item.isPinned,
-                        isRowSelected: isSelected,
-                        isVisible: isHovered || isSelected || item.isPinned,
-                        helpText: item.isPinned ? "Unpin (⌘P)" : "Pin (⌘P)",
-                        accessibilityText: item.isPinned ? "Unpin item" : "Pin item",
-                        action: onTogglePin
-                    )
-                    if isHovered || isSelected {
-                        RowActionButton(
-                            symbol: "trash",
-                            isActive: false,
-                            isRowSelected: isSelected,
-                            isVisible: true,
-                            helpText: "Delete (⌘⌫)",
-                            accessibilityText: "Delete item",
-                            action: onDelete
-                        )
-                    }
-                }
+        Group {
+            if case let .image(_, width, height, _, _) = item.kind {
+                imageRow(width: width, height: height)
+            } else {
+                standardRow
             }
         }
-        .padding(.horizontal, 8)
         .frame(height: PanelMetrics.rowHeight(tag))
         .background(RoundedRectangle(cornerRadius: PanelMetrics.rowRadius, style: .continuous).fill(rowBackground))
         .contentShape(RoundedRectangle(cornerRadius: PanelMetrics.rowRadius, style: .continuous))
@@ -101,7 +82,112 @@ struct ClipRowView: View {
         .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : .isButton)
     }
 
+    private var standardRow: some View {
+        HStack(spacing: 8) {
+            content
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if isHovered || isSelected || item.isPinned {
+                HStack(spacing: 2) {
+                    RowActionButton(
+                        symbol: item.isPinned ? "pin.fill" : "pin",
+                        isActive: item.isPinned,
+                        isRowSelected: isSelected,
+                        isVisible: isHovered || isSelected || item.isPinned,
+                        overImage: false,
+                        helpText: item.isPinned ? "Unpin (⌘P)" : "Pin (⌘P)",
+                        accessibilityText: item.isPinned ? "Unpin item" : "Pin item",
+                        action: onTogglePin
+                    )
+                    if isHovered || isSelected {
+                        RowActionButton(
+                            symbol: "trash",
+                            isActive: false,
+                            isRowSelected: isSelected,
+                            isVisible: true,
+                            overImage: false,
+                            helpText: "Delete (⌘⌫)",
+                            accessibilityText: "Delete item",
+                            action: onDelete
+                        )
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 8)
+    }
+
+    private func imageRow(width: Int, height: Int) -> some View {
+        ZStack {
+            Palette.imageFallback
+            if let thumbnail {
+                Image(nsImage: thumbnail)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fill)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 76)
+        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .strokeBorder(Palette.neutralBorder, lineWidth: 1)
+        )
+        .overlay(alignment: .bottomLeading) {
+            HStack(spacing: 4) {
+                Text(verbatim: "\(width) × \(height)")
+                if isSelected {
+                    Image(systemName: "return")
+                        .font(.system(size: 8.5, weight: .semibold))
+                }
+            }
+            .font(.system(size: 10, weight: .medium, design: .monospaced))
+            .foregroundStyle(isSelected ? Palette.selectedInk : Color.white.opacity(0.92))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(Capsule().fill(isSelected ? Palette.selectedFill : Color.black.opacity(0.58)))
+            .padding(5)
+        }
+        .overlay(alignment: .topTrailing) {
+            if isHovered || isSelected || item.isPinned {
+                HStack(spacing: 1) {
+                    RowActionButton(
+                        symbol: item.isPinned ? "pin.fill" : "pin",
+                        isActive: item.isPinned,
+                        isRowSelected: isSelected,
+                        isVisible: true,
+                        overImage: true,
+                        helpText: item.isPinned ? "Unpin (⌘P)" : "Pin (⌘P)",
+                        accessibilityText: item.isPinned ? "Unpin item" : "Pin item",
+                        action: onTogglePin
+                    )
+                    if isHovered || isSelected {
+                        RowActionButton(
+                            symbol: "trash",
+                            isActive: false,
+                            isRowSelected: isSelected,
+                            isVisible: true,
+                            overImage: true,
+                            helpText: "Delete (⌘⌫)",
+                            accessibilityText: "Delete item",
+                            action: onDelete
+                        )
+                    }
+                }
+                .padding(2)
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.black.opacity(0.58)))
+                .padding(5)
+            }
+        }
+        .padding(.horizontal, 5)
+    }
+
     private var rowBackground: Color {
+        if case .image = item.kind {
+            return (isSelected || isHovered) ? Palette.rowHover : Palette.row
+        }
         if isSelected { return Palette.selectedFill }
         return isHovered ? Palette.rowHover : Palette.row
     }
@@ -129,34 +215,8 @@ struct ClipRowView: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
         case .image:
-            HStack(spacing: 9) {
-                thumbnailView
-                VStack(alignment: .leading, spacing: 1) {
-                    primaryText(item.displayTitle)
-                    if let subtitle = item.subtitle, !subtitle.isEmpty {
-                        subText(subtitle)
-                    }
-                }
-            }
+            EmptyView()
         }
-    }
-
-    private var thumbnailView: some View {
-        ZStack {
-            Palette.imageFallback
-            if let thumbnail {
-                Image(nsImage: thumbnail)
-                    .resizable()
-                    .interpolation(.high)
-                    .aspectRatio(contentMode: .fill)
-            }
-        }
-        .frame(width: 38, height: 26)
-        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                .strokeBorder(isSelected ? Palette.selectedInk.opacity(0.35) : Palette.neutralBorder, lineWidth: 1)
-        )
     }
 
     private func primaryText(_ text: String) -> some View {

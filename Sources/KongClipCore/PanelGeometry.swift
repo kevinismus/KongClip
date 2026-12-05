@@ -42,6 +42,51 @@ public enum PanelGeometry {
         return CGRect(x: x, y: y, width: width, height: height)
     }
 
+    public static func sidePreviewFrame(
+        panelFrame: CGRect,
+        imagePixelSize: CGSize,
+        visibleFrame: CGRect,
+        maxImageSize: CGSize = CGSize(width: 340, height: 240),
+        minWidth: CGFloat = 160,
+        minImageHeight: CGFloat = 96,
+        captionHeight: CGFloat = 26,
+        inset: CGFloat = 8,
+        padding: CGFloat = 12,
+        gap: CGFloat = 8
+    ) -> CGRect? {
+        guard imagePixelSize.width > 0, imagePixelSize.height > 0 else { return nil }
+        let bounds = visibleFrame.insetBy(dx: padding, dy: padding)
+        let rightSpace = bounds.maxX - (panelFrame.maxX + gap)
+        let leftSpace = (panelFrame.minX - gap) - bounds.minX
+        let placeRight: Bool
+        let availableWidth: CGFloat
+        if rightSpace >= leftSpace {
+            placeRight = true
+            availableWidth = rightSpace
+        } else {
+            placeRight = false
+            availableWidth = leftSpace
+        }
+
+        let maxPanelWidth = min(maxImageSize.width + inset * 2, availableWidth)
+        let maxPanelHeight = min(maxImageSize.height + inset * 2 + captionHeight, bounds.height)
+        guard maxPanelWidth >= minWidth, maxPanelHeight >= minImageHeight + inset * 2 + captionHeight else {
+            return nil
+        }
+
+        let availImgW = maxPanelWidth - inset * 2
+        let availImgH = maxPanelHeight - inset * 2 - captionHeight
+        let scale = min(availImgW / imagePixelSize.width, availImgH / imagePixelSize.height, 1.0)
+        let fittedW = max(imagePixelSize.width * scale, minWidth - inset * 2)
+        let fittedH = max(imagePixelSize.height * scale, minImageHeight)
+        let width = min(ceil(fittedW + inset * 2), maxPanelWidth)
+        let height = min(ceil(fittedH + inset * 2 + captionHeight), maxPanelHeight)
+
+        let x = placeRight ? panelFrame.maxX + gap : panelFrame.minX - gap - width
+        let y = clamp(panelFrame.maxY - height, lower: bounds.minY, upper: bounds.maxY - height)
+        return CGRect(x: x, y: y, width: width, height: height)
+    }
+
     private static func clamp(_ value: CGFloat, lower: CGFloat, upper: CGFloat) -> CGFloat {
         min(max(value, lower), max(lower, upper))
     }

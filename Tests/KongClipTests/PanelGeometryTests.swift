@@ -60,4 +60,31 @@ struct PanelGeometryTests {
         #expect(!PanelGeometry.isValidCaretRect(CGRect(x: 200, y: 300, width: 500, height: 20), screenFrames: screens, windowFrame: window))
         #expect(PanelGeometry.isValidCaretRect(CGRect(x: 300, y: 300, width: 1, height: 18), screenFrames: screens, windowFrame: window))
     }
+
+    @Test func placesSidePreviewRightOrLeftAndPreservesAspect() throws {
+        let panelLeft = CGRect(x: 100, y: 400, width: 300, height: 320)
+        let rightFrame = try #require(PanelGeometry.sidePreviewFrame(
+            panelFrame: panelLeft,
+            imagePixelSize: CGSize(width: 1280, height: 800),
+            visibleFrame: visible
+        ))
+        #expect(rightFrame.minX == panelLeft.maxX + 8)
+        #expect(visible.insetBy(dx: 12, dy: 12).contains(rightFrame))
+
+        let panelRight = CGRect(x: 1120, y: 400, width: 300, height: 320)
+        let leftFrame = try #require(PanelGeometry.sidePreviewFrame(
+            panelFrame: panelRight,
+            imagePixelSize: CGSize(width: 1280, height: 800),
+            visibleFrame: visible
+        ))
+        #expect(leftFrame.maxX == panelRight.minX - 8)
+        #expect(visible.insetBy(dx: 12, dy: 12).contains(leftFrame))
+
+        let tiny = CGRect(x: 0, y: 0, width: 340, height: 400)
+        #expect(PanelGeometry.sidePreviewFrame(
+            panelFrame: CGRect(x: 20, y: 40, width: 300, height: 320),
+            imagePixelSize: CGSize(width: 1280, height: 800),
+            visibleFrame: tiny
+        ) == nil)
+    }
 }

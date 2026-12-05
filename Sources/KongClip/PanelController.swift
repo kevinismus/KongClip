@@ -10,6 +10,7 @@ final class PanelController {
     private let store: ClipStore
     private let model: PanelViewModel
     private let panel: FloatingPanel
+    private let imagePreviewPanel = ImagePreviewPanel()
     private let hostingView: NSHostingView<ClipboardPanelView>
     private var state: PanelState = .hidden
     private var isClosing = false
@@ -34,7 +35,16 @@ final class PanelController {
         store.objectWillChange
             .merge(with: model.objectWillChange)
             .receive(on: RunLoop.main)
-            .sink { [weak self] _ in self?.resizeKeepingTop() }
+            .sink { [weak self] _ in
+                self?.resizeKeepingTop()
+                self?.syncImagePreview()
+            }
+            .store(in: &cancellables)
+
+        NotificationCenter.default.publisher(for: NSWindow.didMoveNotification, object: panel)
+            .merge(with: NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification))
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.syncImagePreview() }
             .store(in: &cancellables)
     }
 
@@ -63,12 +73,14 @@ final class PanelController {
         hostingView.layoutSubtreeIfNeeded()
         focusSearchField()
         panel.invalidateShadow()
+        syncImagePreview()
     }
 
     func hide(restoreFocus: Bool) {
         guard case let .visible(previousApp) = state else { return }
         isClosing = true
         state = .hidden
+        imagePreviewPanel.hide()
         panel.orderOut(nil)
         model.dismissToast()
         model.hoveredID = nil
@@ -126,6 +138,25 @@ final class PanelController {
         }
         panel.setFrame(frame, display: true)
         panel.invalidateShadow()
+    }
+
+    private func syncImagePreview() {
+        guard isVisible,
+              let item = store.selectedItem,
+              case let .image(_, width, height, _, format) = item.kind,
+              let visibleFrame = (panel.screen ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame else {
+            imagePreviewPanel.hide()
+            return
+        }
+        let image = model.previewImage(for: item)
+        imagePreviewPanel.show(
+            image: image,
+            title: item.displayTitle,
+            metadata: "\(width) × \(height) · \(format.uppercased())",
+            imagePixelSize: CGSize(width: width, height: height),
+            beside: panel.frame,
+            in: visibleFrame
+        )
     }
 
     private func focusSearchField() {
