@@ -1,0 +1,114 @@
+import Foundation
+import Testing
+@testable import KongClipCore
+
+struct ClipClassifierTests {
+    let classifier = ClipClassifier()
+
+    @Test func plainText() throws {
+        let clip = try #require(classifier.classify(textSnapshot("Weekly sync action items and blockers")))
+        #expect(clip.kind == .text(plain: "Weekly sync action items and blockers", rtfData: nil, htmlData: nil))
+        #expect(clip.contentHash.count == 64)
+        #expect(clip.imageData == nil)
+    }
+
+    @Test func richTextKeepsRTFAndHTML() throws {
+        let rtf = Data("{\\rtf1 Bold}".utf8)
+        let html = Data("<b>Bold</b> move".utf8)
+        let snapshot = PasteboardSnapshot(types: ["public.rtf", "public.html"], string: "Bold move", rtfData: rtf, htmlData: html)
+        let clip = try #require(classifier.classify(snapshot))
+        #expect(clip.kind == .text(plain: "Bold move", rtfData: rtf, htmlData: html))
+    }
+
+    @Test(arguments: ["https://developer.apple.com/design", "http://example.com/a?b=1", "  https://example.com  "])
+    func urls(_ string: String) throws {
+        let clip = try #require(classifier.classify(PasteboardSnapshot(types: [], string: string, urlTitle: "Title")))
+        guard case let .url(urlString, title) = clip.kind else {
+            Issue.record("expected url, got \(clip.kind)")
+            return
+        }
+        #expect(urlString == string.trimmingCharacters(in: .whitespaces))
+        #expect(title == "Title")
+    }
+
+    @Test(arguments: ["ftp://example.com", "https://example.com and more", "example.com", "https://"])
+    func nonURLsAreNotURLs(_ string: String) throws {
+        let clip = try #require(classifier.classify(textSnapshot(string)))
+        if case .url = clip.kind { Issue.record("\(string) classified as url") }
+    }
+
+    @Test(arguments: [
+        "const clip = await navigator.clipboard.readText();",
+        "func greet() -> String {\n    return \"hi\"\n}",
+        "def add(a, b):\n    return a + b",
+        "#include <stdio.h>\nint main() { return 0; }"
+    ])
+    func codeByHeuristics(_ snippet: String) throws {
+        let clip = try #require(classifier.classify(textSnapshot(snippet, source: "com.apple.Safari")))
+        #expect(clip.kind == .code(snippet: snippet))
+    }
+
+    @Test func richProseKeepsFormatting() throws {
+        let html = Data("<p>Please let me know.</p>".utf8)
+        let snapshot = PasteboardSnapshot(types: ["public.html"], string: "Please let me know.\nAna <ana@example.com>", htmlData: html)
+        let clip = try #require(classifier.classify(snapshot))
+        #expect(clip.kind == .text(plain: "Please let me know.\nAna <ana@example.com>", rtfData: nil, htmlData: html))
+    }
+
+    @Test func codeBySourceApp() throws {
+        let clip = try #require(classifier.classify(textSnapshot("make build", source: "com.apple.Terminal")))
+        #expect(clip.kind == .code(snippet: "make build"))
+        let jetbrains = try #require(classifier.classify(textSnapshot("hello", source: "com.jetbrains.intellij")))
+        #expect(jetbrains.kind == .code(snippet: "hello"))
+    }
+
+    @Test(arguments: [
+        "Project milestones and owner assignments for the May release",
+        "Dashboard color palette and spacing rules — #f7f5f8 surface, #dddddd border",
+        "Call me later; I'm busy.",
+        "Please let me know.\nAna <ana@example.com>",
+        "Return the class notes to the public library by Friday.",
+        "From the team: let us import the deck and return it -> thanks",
+        "Agenda:\n  1. Intro\n  2. Budget (draft)"
+    ])
+    func proseIsNotCode(_ text: String) throws {
+        let clip = try #require(classifier.classify(textSnapshot(text)))
+        #expect(clip.kind == .text(plain: text, rtfData: nil, htmlData: nil))
+    }
+
+    @Test func pngImage() throws {
+        let png = samplePNG(width: 4, height: 3)
+        let clip = try #require(classifier.classify(PasteboardSnapshot(types: ["public.png"], string: "ignored", imageData: png)))
+        guard case let .image(filename, width, height, byteCount, format) = clip.kind else {
+            Issue.record("expected image")
+            return
+        }
+        #expect(width == 4 && height == 3)
+        #expect(format == "PNG")
+        #expect(filename == "\(clip.contentHash).png")
+        #expect(byteCount == clip.imageData?.count)
+        #expect(clip.imageData?.starts(with: [0x89, 0x50, 0x4E, 0x47]) == true)
+    }
+
+    @Test func oversizedImageIsDownscaled() throws {
+        let small = ClipClassifier(maxRawImageBytes: 10, maxImagePixelSize: 2)
+        let clip = try #require(small.classify(PasteboardSnapshot(types: ["public.png"], imageData: samplePNG(width: 8, height: 4))))
+        guard case let .image(_, width, height, _, _) = clip.kind else {
+            Issue.record("expected image")
+            return
+        }
+        #expect(max(width, height) <= 2)
+    }
+
+    @Test func emptyAndInvalidInputsAreSkipped() {
+        #expect(classifier.classify(textSnapshot("   \n ")) == nil)
+        #expect(classifier.classify(PasteboardSnapshot(types: [])) == nil)
+        #expect(classifier.classify(PasteboardSnapshot(types: ["public.png"], imageData: Data([1, 2, 3]))) == nil)
+    }
+
+    @Test func sameTextHashesTheSame() throws {
+        let a = try #require(classifier.classify(textSnapshot("same")))
+        let b = try #require(classifier.classify(textSnapshot("same", source: "com.apple.Notes")))
+        #expect(a.contentHash == b.contentHash)
+    }
+}
