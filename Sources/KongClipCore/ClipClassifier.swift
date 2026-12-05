@@ -7,11 +7,13 @@ public struct ClassifiedClip: Equatable, Sendable {
     public var kind: ClipKind
     public var contentHash: String
     public var imageData: Data?
+    public var title: String?
 
-    public init(kind: ClipKind, contentHash: String, imageData: Data? = nil) {
+    public init(kind: ClipKind, contentHash: String, imageData: Data? = nil, title: String? = nil) {
         self.kind = kind
         self.contentHash = contentHash
         self.imageData = imageData
+        self.title = title
     }
 }
 
@@ -55,7 +57,9 @@ public struct ClipClassifier: Sendable {
 
     public func classify(_ snapshot: PasteboardSnapshot) -> ClassifiedClip? {
         if let imageData = snapshot.imageData, !imageData.isEmpty {
-            return classifyImage(imageData)
+            let resolvedTitle = snapshot.imageTitle
+                ?? (snapshot.sourceBundleID == "com.apple.screencaptureui" ? "Screenshot" : nil)
+            return classifyImage(imageData, title: resolvedTitle)
         }
         guard let string = snapshot.string,
               !string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -114,7 +118,7 @@ public struct ClipClassifier: Sendable {
         }
     }
 
-    private func classifyImage(_ raw: Data) -> ClassifiedClip? {
+    private func classifyImage(_ raw: Data, title: String?) -> ClassifiedClip? {
         guard let source = CGImageSourceCreateWithData(raw as CFData, nil),
               CGImageSourceGetCount(source) > 0,
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
@@ -143,7 +147,7 @@ public struct ClipClassifier: Sendable {
             byteCount: png.count,
             format: "PNG"
         )
-        return ClassifiedClip(kind: kind, contentHash: hash, imageData: png)
+        return ClassifiedClip(kind: kind, contentHash: hash, imageData: png, title: title)
     }
 
     public static func pngData(from image: CGImage) -> Data? {

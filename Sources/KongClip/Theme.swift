@@ -31,12 +31,9 @@ struct VisualEffectBackdrop: NSViewRepresentable {
 
 enum Palette {
     static let windowFallback = Color(nsColor: .windowBackgroundColor)
-    static let surface = Color(nsColor: .controlBackgroundColor).opacity(0.65)
     static let stripSurface = Color(nsColor: .quaternaryLabelColor).opacity(0.18)
     static let row = Color.clear
     static let rowHover = Color(nsColor: .labelColor).opacity(0.06)
-    static let codeFill = Color(nsColor: .labelColor).opacity(0.06)
-    static let codeSelectedFill = Color(nsColor: .alternateSelectedControlTextColor).opacity(0.18)
     static let imageFallback = Color(nsColor: .quaternaryLabelColor).opacity(0.35)
     static let ink = Color(nsColor: .labelColor)
     static let inkSecondary = Color(nsColor: .secondaryLabelColor)
@@ -51,49 +48,46 @@ enum Palette {
 }
 
 enum PanelMetrics {
-    static let width: CGFloat = 448
-    static let maxHeight: CGFloat = 540
-    static let windowRadius: CGFloat = 16
-    static let rowRadius: CGFloat = 8
-    static let headerHeight: CGFloat = 52
-    static let footerHeight: CGFloat = 36
-    static let accessibilityStripHeight: CGFloat = 36
-    static let listPadding: CGFloat = 8
-    static let childGap: CGFloat = 2
-    static let rowGap: CGFloat = 2
-    static let sectionLabelHeight: CGFloat = 22
-    static let dividerHeight: CGFloat = 13
-    static let emptyStateHeight: CGFloat = 122
+    static let width: CGFloat = 300
+    static let maxHeight: CGFloat = 320
+    static let windowRadius: CGFloat = 11
+    static let rowRadius: CGFloat = 6
+    static let headerHeight: CGFloat = 34
+    static let accessibilityStripHeight: CGFloat = 28
+    static let listPadding: CGFloat = 5
+    static let rowGap: CGFloat = 1
+    static let dividerHeight: CGFloat = 9
+    static let emptyStateHeight: CGFloat = 76
     static let panelBorder: CGFloat = 1
 
     static func rowHeight(_ kind: ClipKindTag) -> CGFloat {
         switch kind {
-        case .text: 40
-        case .url: 54
-        case .code: 42
-        case .image: 56
+        case .text: 28
+        case .code: 28
+        case .url: 38
+        case .image: 40
         }
     }
 
     static func listHeight(pinned: [ClipKindTag], recent: [ClipKindTag]) -> CGFloat {
         guard !pinned.isEmpty || !recent.isEmpty else { return listPadding * 2 + emptyStateHeight }
-        var blocks: [CGFloat] = []
-        var gaps: CGFloat = 0
-        func appendSection(_ rows: [ClipKindTag]) {
-            guard !rows.isEmpty else { return }
-            blocks.append(sectionLabelHeight)
-            blocks.append(contentsOf: rows.map(rowHeight))
-            gaps += CGFloat(rows.count - 1) * (rowGap - childGap)
+        var total: CGFloat = listPadding * 2
+        if !pinned.isEmpty {
+            total += pinned.map(rowHeight).reduce(0, +)
+            total += CGFloat(max(pinned.count - 1, 0)) * rowGap
         }
-        appendSection(pinned)
-        if !pinned.isEmpty && !recent.isEmpty { blocks.append(dividerHeight) }
-        appendSection(recent)
-        gaps += CGFloat(blocks.count - 1) * childGap
-        return listPadding * 2 + blocks.reduce(0, +) + gaps
+        if !pinned.isEmpty && !recent.isEmpty {
+            total += dividerHeight
+        }
+        if !recent.isEmpty {
+            total += recent.map(rowHeight).reduce(0, +)
+            total += CGFloat(max(recent.count - 1, 0)) * rowGap
+        }
+        return total
     }
 
     static func panelHeight(pinned: [ClipKindTag], recent: [ClipKindTag], showsAccessibilityStrip: Bool) -> CGFloat {
-        let chrome = headerHeight + footerHeight + panelBorder * 2 + (showsAccessibilityStrip ? accessibilityStripHeight : 0)
+        let chrome = headerHeight + panelBorder * 2 + (showsAccessibilityStrip ? accessibilityStripHeight : 0)
         return min(maxHeight, chrome + listHeight(pinned: pinned, recent: recent))
     }
 }

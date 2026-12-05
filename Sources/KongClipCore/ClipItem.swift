@@ -8,6 +8,7 @@ public struct ClipItem: Codable, Identifiable, Equatable, Sendable {
     public var lastUsedAt: Date
     public var isPinned: Bool
     public var sourceBundleID: String?
+    public var title: String?
 
     public init(
         id: UUID = UUID(),
@@ -16,7 +17,8 @@ public struct ClipItem: Codable, Identifiable, Equatable, Sendable {
         createdAt: Date,
         lastUsedAt: Date? = nil,
         isPinned: Bool = false,
-        sourceBundleID: String? = nil
+        sourceBundleID: String? = nil,
+        title: String? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -25,6 +27,7 @@ public struct ClipItem: Codable, Identifiable, Equatable, Sendable {
         self.lastUsedAt = lastUsedAt ?? createdAt
         self.isPinned = isPinned
         self.sourceBundleID = sourceBundleID
+        self.title = title
     }
 }
 
@@ -43,6 +46,7 @@ extension ClipItem {
         case let .code(snippet):
             return Self.singleLine(snippet)
         case let .image(filename, _, _, _, _):
+            if let title, !title.isEmpty { return title }
             return Self.isGeneratedImageName(filename) ? "Copied Image" : filename
         }
     }

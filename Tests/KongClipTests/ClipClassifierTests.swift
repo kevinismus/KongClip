@@ -111,4 +111,24 @@ struct ClipClassifierTests {
         let b = try #require(classifier.classify(textSnapshot("same", source: "com.apple.Notes")))
         #expect(a.contentHash == b.contentHash)
     }
+
+    @Test func screenshotAndImageFileTitles() throws {
+        let png = samplePNG(width: 10, height: 6)
+        let screenshot = try #require(classifier.classify(PasteboardSnapshot(
+            types: ["public.png"],
+            imageData: png,
+            sourceBundleID: "com.apple.screencaptureui"
+        )))
+        #expect(screenshot.title == "Screenshot")
+
+        let fileImage = try #require(classifier.classify(PasteboardSnapshot(
+            types: ["public.file-url", "public.png"],
+            imageData: png,
+            imageTitle: "Screenshot 2026-12-05.png"
+        )))
+        #expect(fileImage.title == "Screenshot 2026-12-05.png")
+
+        let item = ClipItem(kind: fileImage.kind, contentHash: fileImage.contentHash, createdAt: Date(), title: fileImage.title)
+        #expect(item.displayTitle == "Screenshot 2026-12-05.png")
+    }
 }

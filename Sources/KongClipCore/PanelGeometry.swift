@@ -5,6 +5,23 @@ public enum PanelGeometry {
         CGRect(x: rect.minX, y: primaryScreenHeight - rect.maxY, width: rect.width, height: rect.height)
     }
 
+    public static func isValidCaretRect(
+        _ rect: CGRect,
+        screenFrames: [CGRect],
+        windowFrame: CGRect? = nil
+    ) -> Bool {
+        guard rect.origin.x.isFinite, rect.origin.y.isFinite,
+              rect.width.isFinite, rect.height.isFinite,
+              rect.height >= 4, rect.height <= 300,
+              rect.width >= 0, rect.width <= 120 else { return false }
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        guard screenFrames.contains(where: { $0.contains(center) }) else { return false }
+        if let windowFrame, windowFrame.width > 0, windowFrame.height > 0 {
+            guard windowFrame.insetBy(dx: -8, dy: -8).contains(center) else { return false }
+        }
+        return true
+    }
+
     public static func frame(
         anchor: CGRect,
         size: CGSize,

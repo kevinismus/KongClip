@@ -9,33 +9,35 @@ struct PastePerformer {
     var pasteboard: NSPasteboard = .general
 
     @discardableResult
-    func write(_ item: ClipItem, plainTextOnly: Bool) -> Int {
-        pasteboard.clearContents()
+    func write(_ item: ClipItem, plainTextOnly: Bool) -> Int? {
+        let pbItem = NSPasteboardItem()
         switch item.kind {
         case let .text(plain, rtfData, htmlData):
             if !plainTextOnly {
-                if let rtfData { pasteboard.setData(rtfData, forType: .rtf) }
-                if let htmlData { pasteboard.setData(htmlData, forType: .html) }
+                if let rtfData { pbItem.setData(rtfData, forType: .rtf) }
+                if let htmlData { pbItem.setData(htmlData, forType: .html) }
             }
-            pasteboard.setString(plain, forType: .string)
+            pbItem.setString(plain, forType: .string)
         case let .url(urlString, _):
-            if !plainTextOnly { pasteboard.setString(urlString, forType: .URL) }
-            pasteboard.setString(urlString, forType: .string)
+            if !plainTextOnly { pbItem.setString(urlString, forType: .URL) }
+            pbItem.setString(urlString, forType: .string)
         case let .code(snippet):
-            pasteboard.setString(snippet, forType: .string)
+            pbItem.setString(snippet, forType: .string)
         case let .image(filename, _, _, _, _):
             let fileURL = store.imageURL(for: item)
             if plainTextOnly {
-                pasteboard.setString(fileURL?.path ?? filename, forType: .string)
+                pbItem.setString(fileURL?.path ?? filename, forType: .string)
             } else if let fileURL, let png = try? Data(contentsOf: fileURL) {
-                pasteboard.setData(png, forType: .png)
+                pbItem.setData(png, forType: .png)
                 if let tiff = NSImage(data: png)?.tiffRepresentation {
-                    pasteboard.setData(tiff, forType: .tiff)
+                    pbItem.setData(tiff, forType: .tiff)
                 }
             } else {
-                pasteboard.setString(filename, forType: .string)
+                pbItem.setString(filename, forType: .string)
             }
         }
+        pasteboard.clearContents()
+        guard pasteboard.writeObjects([pbItem]) else { return nil }
         let changeCount = pasteboard.changeCount
         store.markSelfWrite(changeCount: changeCount)
         store.markUsed(id: item.id)

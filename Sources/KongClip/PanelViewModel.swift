@@ -98,6 +98,11 @@ final class PanelViewModel: ObservableObject {
         store.selectedID = item.id
     }
 
+    func delete(_ item: ClipItem) {
+        if hoveredID == item.id { hoveredID = nil }
+        store.delete(id: item.id)
+    }
+
     func clearAll() {
         if store.clearUnpinned() {
             showToast(Toast(message: "Cleared recent history", showsUndo: true), duration: .seconds(4))

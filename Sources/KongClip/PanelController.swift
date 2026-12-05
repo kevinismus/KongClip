@@ -78,7 +78,10 @@ final class PanelController {
 
     private func paste(_ item: ClipItem, plainTextOnly: Bool) {
         guard case let .visible(previousApp) = state else { return }
-        let expectedChangeCount = PastePerformer(store: store).write(item, plainTextOnly: plainTextOnly)
+        guard let expectedChangeCount = PastePerformer(store: store).write(item, plainTextOnly: plainTextOnly) else {
+            hide(restoreFocus: true)
+            return
+        }
         hide(restoreFocus: false)
         PastePerformer.activateAndPaste(into: previousApp, expectedChangeCount: expectedChangeCount)
     }
@@ -97,7 +100,10 @@ final class PanelController {
             hide(restoreFocus: true)
         case kVK_ANSI_P where flags.contains(.command):
             if let id = store.selectedID { store.togglePin(id: id) }
-        case kVK_Delete where flags.contains(.command):
+        case kVK_Delete where flags.contains(.command),
+             kVK_ForwardDelete where flags.contains(.command):
+            if let id = store.selectedID { store.delete(id: id) }
+        case kVK_ForwardDelete where store.searchQuery.isEmpty:
             if let id = store.selectedID { store.delete(id: id) }
         case kVK_ANSI_V where flags.contains(.control) && flags.contains(.option):
             hide(restoreFocus: true)
