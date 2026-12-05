@@ -18,10 +18,10 @@ struct SearchField: NSViewRepresentable {
         field.usesSingleLineMode = true
         field.cell?.lineBreakMode = .byTruncatingTail
         field.cell?.isScrollable = true
-        field.font = .systemFont(ofSize: 14)
+        field.font = .systemFont(ofSize: 12.5)
         field.textColor = .labelColor
         field.placeholderAttributedString = NSAttributedString(string: placeholder, attributes: [
-            .font: NSFont.systemFont(ofSize: 14),
+            .font: NSFont.systemFont(ofSize: 12.5),
             .foregroundColor: NSColor.placeholderTextColor
         ])
         field.delegate = context.coordinator

@@ -2,54 +2,37 @@ import AppKit
 import KongClipCore
 import SwiftUI
 
-struct ClipTypeIcon: View {
-    let kind: ClipKindTag
-    let color: Color
-
-    var body: some View {
-        Image(systemName: symbolName)
-            .font(.system(size: 13, weight: .regular))
-            .foregroundStyle(color)
-            .frame(width: 16, height: 16)
-    }
-
-    private var symbolName: String {
-        switch kind {
-        case .text: "text.alignleft"
-        case .url: "link"
-        case .code: "chevron.left.forwardslash.chevron.right"
-        case .image: "photo"
-        }
-    }
-}
-
-struct PinButton: View {
-    let isPinned: Bool
+struct RowActionButton: View {
+    let symbol: String
+    let isActive: Bool
     let isRowSelected: Bool
     let isVisible: Bool
+    let helpText: String
+    let accessibilityText: String
     let action: () -> Void
     @State private var isHovered = false
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: isPinned ? "pin.fill" : "pin")
-                .font(.system(size: 11, weight: .regular))
+            Image(systemName: symbol)
+                .font(.system(size: 10.5, weight: .regular))
                 .foregroundStyle(foreground)
-                .frame(width: 22, height: 22)
-                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(background))
+                .frame(width: 20, height: 20)
+                .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(background))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .opacity(isVisible ? 1 : 0)
+        .allowsHitTesting(isVisible)
         .onHover { isHovered = $0 }
-        .help(isPinned ? "Unpin item" : "Pin item")
-        .accessibilityLabel(isPinned ? "Unpin item" : "Pin item")
+        .help(helpText)
+        .accessibilityLabel(accessibilityText)
     }
 
     private var foreground: Color {
-        if isRowSelected { return isHovered || isPinned ? Palette.selectedInk : Palette.selectedInk.opacity(0.85) }
+        if isRowSelected { return isHovered || isActive ? Palette.selectedInk : Palette.selectedInk.opacity(0.8) }
         if isHovered { return Palette.ink }
-        return isPinned ? Palette.inkSecondary : Palette.inkFaint
+        return isActive ? Palette.inkSecondary : Palette.inkFaint
     }
 
     private var background: Color {
@@ -62,41 +45,57 @@ struct ClipRowView: View {
     let item: ClipItem
     let isSelected: Bool
     let isHovered: Bool
-    let timeLabel: String
     let thumbnail: NSImage?
     let onHover: (Bool) -> Void
     let onActivate: (Bool) -> Void
     let onTogglePin: () -> Void
+    let onDelete: () -> Void
 
     private var tag: ClipKindTag { ClipKindTag(item.kind) }
 
     var body: some View {
-        HStack(spacing: 10) {
-            ClipTypeIcon(kind: tag, color: isSelected ? Palette.selectedInk : Palette.inkSecondary)
+        HStack(spacing: 8) {
             content
                 .frame(maxWidth: .infinity, alignment: .leading)
-            HStack(spacing: 6) {
-                Text(timeLabel)
-                    .font(.system(size: 10))
-                    .foregroundStyle(isSelected ? Palette.selectedInk.opacity(0.8) : Palette.inkFaint)
-                    .lineLimit(1)
-                    .fixedSize()
-                PinButton(
-                    isPinned: item.isPinned,
-                    isRowSelected: isSelected,
-                    isVisible: isHovered || isSelected || item.isPinned,
-                    action: onTogglePin
-                )
+            if isHovered || isSelected || item.isPinned {
+                HStack(spacing: 2) {
+                    RowActionButton(
+                        symbol: item.isPinned ? "pin.fill" : "pin",
+                        isActive: item.isPinned,
+                        isRowSelected: isSelected,
+                        isVisible: isHovered || isSelected || item.isPinned,
+                        helpText: item.isPinned ? "Unpin (⌘P)" : "Pin (⌘P)",
+                        accessibilityText: item.isPinned ? "Unpin item" : "Pin item",
+                        action: onTogglePin
+                    )
+                    if isHovered || isSelected {
+                        RowActionButton(
+                            symbol: "trash",
+                            isActive: false,
+                            isRowSelected: isSelected,
+                            isVisible: true,
+                            helpText: "Delete (⌘⌫)",
+                            accessibilityText: "Delete item",
+                            action: onDelete
+                        )
+                    }
+                }
             }
-            .padding(.leading, 4)
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 8)
         .frame(height: PanelMetrics.rowHeight(tag))
         .background(RoundedRectangle(cornerRadius: PanelMetrics.rowRadius, style: .continuous).fill(rowBackground))
         .contentShape(RoundedRectangle(cornerRadius: PanelMetrics.rowRadius, style: .continuous))
         .onHover(perform: onHover)
         .onTapGesture {
             onActivate(NSEvent.modifierFlags.contains(.shift))
+        }
+        .contextMenu {
+            Button("Paste") { onActivate(false) }
+            Button("Paste as Plain Text") { onActivate(true) }
+            Button(item.isPinned ? "Unpin" : "Pin") { onTogglePin() }
+            Divider()
+            Button("Delete", role: .destructive) { onDelete() }
         }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : .isButton)
@@ -113,35 +112,30 @@ struct ClipRowView: View {
         case .text:
             primaryText(item.displayTitle)
         case let .url(urlString, _):
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 1) {
                 Text(urlString)
-                    .font(.system(size: 13))
+                    .font(.system(size: 12.5))
                     .foregroundStyle(isSelected ? Palette.selectedInk : Palette.link)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                    .frame(height: 18)
-                subText(item.subtitle ?? "")
+                if let subtitle = item.subtitle, !subtitle.isEmpty {
+                    subText(subtitle)
+                }
             }
         case .code:
             Text(item.displayTitle)
-                .font(.system(size: 12, design: .monospaced))
+                .font(.system(size: 11.5, design: .monospaced))
                 .foregroundStyle(isSelected ? Palette.selectedInk : Palette.ink)
                 .lineLimit(1)
                 .truncationMode(.tail)
-                .frame(height: 18)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(isSelected ? Palette.codeSelectedFill : Palette.codeFill)
-                )
         case .image:
-            HStack(spacing: 10) {
+            HStack(spacing: 9) {
                 thumbnailView
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 1) {
                     primaryText(item.displayTitle)
-                    subText(item.subtitle ?? "")
+                    if let subtitle = item.subtitle, !subtitle.isEmpty {
+                        subText(subtitle)
+                    }
                 }
             }
         }
@@ -157,29 +151,27 @@ struct ClipRowView: View {
                     .aspectRatio(contentMode: .fill)
             }
         }
-        .frame(width: 56, height: 36)
-        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+        .frame(width: 38, height: 26)
+        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 5, style: .continuous)
+            RoundedRectangle(cornerRadius: 4, style: .continuous)
                 .strokeBorder(isSelected ? Palette.selectedInk.opacity(0.35) : Palette.neutralBorder, lineWidth: 1)
         )
     }
 
     private func primaryText(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 13, weight: isSelected ? .medium : .regular))
+            .font(.system(size: 12.5, weight: isSelected ? .medium : .regular))
             .foregroundStyle(isSelected ? Palette.selectedInk : Palette.ink)
             .lineLimit(1)
             .truncationMode(.tail)
-            .frame(height: 18)
     }
 
     private func subText(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 11))
-            .foregroundStyle(isSelected ? Palette.selectedInk.opacity(0.82) : Palette.inkSecondary)
+            .font(.system(size: 10.5))
+            .foregroundStyle(isSelected ? Palette.selectedInk.opacity(0.8) : Palette.inkSecondary)
             .lineLimit(1)
             .truncationMode(.tail)
-            .frame(height: 15)
     }
 }

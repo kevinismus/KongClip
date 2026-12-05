@@ -19,26 +19,65 @@ enum PanelPositioner {
     }
 
     static func caretRect() -> CGRect? {
-        guard AXIsProcessTrusted() else { return nil }
+        guard AXIsProcessTrusted(), let primary = NSScreen.screens.first else { return nil }
         let systemWide = AXUIElementCreateSystemWide()
         guard let element: AXUIElement = copyAttribute(systemWide, kAXFocusedUIElementAttribute),
               let range: AXValue = copyAttribute(element, kAXSelectedTextRangeAttribute) else { return nil }
 
+        var queryRange = range
+        var cfRange = CFRange(location: 0, length: 0)
+        if AXValueGetValue(range, .cfRange, &cfRange), cfRange.length > 0 {
+            var collapsed = CFRange(location: cfRange.location, length: 0)
+            if let collapsedValue = AXValueCreate(.cfRange, &collapsed) {
+                queryRange = collapsedValue
+            }
+        }
+
         var boundsRef: CFTypeRef?
-        guard AXUIElementCopyParameterizedAttributeValue(
+        var status = AXUIElementCopyParameterizedAttributeValue(
             element,
             kAXBoundsForRangeParameterizedAttribute as CFString,
-            range,
+            queryRange,
             &boundsRef
-        ) == .success,
+        )
+        if status != .success && queryRange !== range {
+            status = AXUIElementCopyParameterizedAttributeValue(
+                element,
+                kAXBoundsForRangeParameterizedAttribute as CFString,
+                range,
+                &boundsRef
+            )
+        }
+        guard status == .success,
             let boundsRef,
             CFGetTypeID(boundsRef) == AXValueGetTypeID() else { return nil }
 
         var quartzRect = CGRect.zero
-        guard AXValueGetValue(boundsRef as! AXValue, .cgRect, &quartzRect),
-              quartzRect.origin != .zero || quartzRect.size != .zero,
-              let primary = NSScreen.screens.first else { return nil }
-        return PanelGeometry.appKitRect(fromQuartz: quartzRect, primaryScreenHeight: primary.frame.height)
+        guard AXValueGetValue(boundsRef as! AXValue, .cgRect, &quartzRect) else { return nil }
+
+        let primaryHeight = primary.frame.height
+        let appKitCaret = PanelGeometry.appKitRect(fromQuartz: quartzRect, primaryScreenHeight: primaryHeight)
+        let windowFrame = focusedWindowFrame(for: element, primaryScreenHeight: primaryHeight)
+        let screenFrames = NSScreen.screens.map(\.frame)
+        guard PanelGeometry.isValidCaretRect(appKitCaret, screenFrames: screenFrames, windowFrame: windowFrame) else {
+            return nil
+        }
+        return appKitCaret
+    }
+
+    private static func focusedWindowFrame(for element: AXUIElement, primaryScreenHeight: CGFloat) -> CGRect? {
+        guard let window: AXUIElement = copyAttribute(element, kAXWindowAttribute),
+              let posVal: AXValue = copyAttribute(window, kAXPositionAttribute),
+              let sizeVal: AXValue = copyAttribute(window, kAXSizeAttribute) else { return nil }
+        var origin = CGPoint.zero
+        var size = CGSize.zero
+        guard AXValueGetValue(posVal, .cgPoint, &origin),
+              AXValueGetValue(sizeVal, .cgSize, &size),
+              size.width > 0, size.height > 0 else { return nil }
+        return PanelGeometry.appKitRect(
+            fromQuartz: CGRect(origin: origin, size: size),
+            primaryScreenHeight: primaryScreenHeight
+        )
     }
 
     private static func copyAttribute<T>(_ element: AXUIElement, _ attribute: String) -> T? {

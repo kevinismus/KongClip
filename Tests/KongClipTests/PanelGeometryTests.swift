@@ -49,4 +49,15 @@ struct PanelGeometryTests {
         let rect = PanelGeometry.appKitRect(fromQuartz: CGRect(x: 100, y: 50, width: 2, height: 18), primaryScreenHeight: 900)
         #expect(rect == CGRect(x: 100, y: 832, width: 2, height: 18))
     }
+
+    @Test func rejectsBogusCaretRects() {
+        let screens = [CGRect(x: 0, y: 0, width: 1440, height: 900)]
+        let window = CGRect(x: 100, y: 100, width: 800, height: 600)
+        #expect(!PanelGeometry.isValidCaretRect(CGRect(x: 0, y: 862, width: 0, height: 0), screenFrames: screens, windowFrame: window))
+        #expect(!PanelGeometry.isValidCaretRect(CGRect(x: 20, y: 20, width: 1, height: 16), screenFrames: screens, windowFrame: window))
+        #expect(!PanelGeometry.isValidCaretRect(CGRect(x: 2000, y: 300, width: 1, height: 16), screenFrames: screens, windowFrame: nil))
+        #expect(!PanelGeometry.isValidCaretRect(CGRect(x: 300, y: 300, width: 1, height: 500), screenFrames: screens, windowFrame: window))
+        #expect(!PanelGeometry.isValidCaretRect(CGRect(x: 200, y: 300, width: 500, height: 20), screenFrames: screens, windowFrame: window))
+        #expect(PanelGeometry.isValidCaretRect(CGRect(x: 300, y: 300, width: 1, height: 18), screenFrames: screens, windowFrame: window))
+    }
 }

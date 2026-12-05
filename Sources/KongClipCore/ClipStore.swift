@@ -11,6 +11,7 @@ public final class ClipStore: ObservableObject {
     @Published public private(set) var undoSnapshot: [ClipItem]?
     @Published public var isCapturePaused = false
     public private(set) var ignoredChangeCount: Int?
+    public private(set) var clearGeneration: Int = 0
     public private(set) var lastError: Error?
     public private(set) var isOrphanSweepDisabled = false
     private var lastPersistSucceeded = true
@@ -97,8 +98,8 @@ public final class ClipStore: ObservableObject {
         return true
     }
 
-    public func ingest(_ clip: ClassifiedClip, sourceBundleID: String?) {
-        let timestamp = now()
+    public func ingest(_ clip: ClassifiedClip, sourceBundleID: String?, capturedAt: Date? = nil) {
+        let timestamp = capturedAt ?? now()
         if let index = items.firstIndex(where: { $0.contentHash == clip.contentHash }) {
             if let data = clip.imageData, case let .image(filename, _, _, _, _) = clip.kind {
                 do {
@@ -111,6 +112,7 @@ public final class ClipStore: ObservableObject {
             items[index].kind = clip.kind
             items[index].lastUsedAt = timestamp
             if let sourceBundleID { items[index].sourceBundleID = sourceBundleID }
+            if let title = clip.title { items[index].title = title }
         } else {
             if let data = clip.imageData, case let .image(filename, _, _, _, _) = clip.kind {
                 do {
@@ -124,7 +126,8 @@ public final class ClipStore: ObservableObject {
                 kind: clip.kind,
                 contentHash: clip.contentHash,
                 createdAt: timestamp,
-                sourceBundleID: sourceBundleID
+                sourceBundleID: sourceBundleID,
+                title: clip.title
             ))
         }
         sortItems()
@@ -163,6 +166,7 @@ public final class ClipStore: ObservableObject {
 
     @discardableResult
     public func clearUnpinned() -> Bool {
+        clearGeneration &+= 1
         let unpinned = items.filter { !$0.isPinned }
         guard !unpinned.isEmpty else { return false }
         undoSnapshot = (undoSnapshot ?? []) + unpinned

@@ -6,6 +6,7 @@ public struct PasteboardSnapshot: Equatable, Sendable {
     public var rtfData: Data?
     public var htmlData: Data?
     public var imageData: Data?
+    public var imageTitle: String?
     public var urlTitle: String?
     public var sourceBundleID: String?
 
@@ -15,6 +16,7 @@ public struct PasteboardSnapshot: Equatable, Sendable {
         rtfData: Data? = nil,
         htmlData: Data? = nil,
         imageData: Data? = nil,
+        imageTitle: String? = nil,
         urlTitle: String? = nil,
         sourceBundleID: String? = nil
     ) {
@@ -23,6 +25,7 @@ public struct PasteboardSnapshot: Equatable, Sendable {
         self.rtfData = rtfData
         self.htmlData = htmlData
         self.imageData = imageData
+        self.imageTitle = imageTitle
         self.urlTitle = urlTitle
         self.sourceBundleID = sourceBundleID
     }
