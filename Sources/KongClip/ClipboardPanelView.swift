@@ -130,13 +130,15 @@ struct ClipboardPanelView: View {
 
     private var emptyState: some View {
         let searching = !store.searchQuery.trimmingCharacters(in: .whitespaces).isEmpty
-        return VStack(spacing: 3) {
+        return VStack(spacing: 4) {
             Text(searching ? "No matches" : "Clipboard is empty")
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(Palette.ink)
-            Text(searching ? "Try another search." : "Copy text or screenshots to save them here.")
+            Text(searching ? "Try another search." : "Copy text or screenshots, then press \(model.shortcutDisplay) anytime.")
                 .font(.system(size: 11.5))
                 .foregroundStyle(Palette.inkSecondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 16)
         }
         .frame(maxWidth: .infinity)
         .frame(height: PanelMetrics.emptyStateHeight)

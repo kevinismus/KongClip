@@ -8,8 +8,13 @@ BUNDLE_ID="com.kevinismus.KongClip"
 APP="$ROOT/dist/KongClip.app"
 WORK="$ROOT/.build/app-icon"
 
-swift build -c release
-BIN_DIR="$(swift build -c release --show-bin-path)"
+BUILD_ARGS=(-c release)
+if [[ "${KONGCLIP_UNIVERSAL:-0}" == "1" ]]; then
+    BUILD_ARGS+=(--arch arm64 --arch x86_64)
+fi
+
+swift build "${BUILD_ARGS[@]}"
+BIN_DIR="$(swift build "${BUILD_ARGS[@]}" --show-bin-path)"
 
 rm -rf "$APP" "$WORK"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$WORK"
@@ -54,10 +59,11 @@ find_identity() {
 SIGN_FLAGS=()
 if [[ -n "${KONGCLIP_SIGN_IDENTITY:-}" ]]; then
     IDENTITY="$KONGCLIP_SIGN_IDENTITY"
-    if [[ "$IDENTITY" == "Developer ID Application:"* ]] || \
-       security find-identity -v -p codesigning 2>/dev/null | grep -Fq "$IDENTITY" && \
-       security find-identity -v -p codesigning 2>/dev/null | grep -F "$IDENTITY" | grep -Fq '"Developer ID Application:'; then
-        SIGN_FLAGS=(--options runtime)
+    if [[ "$IDENTITY" != "-" ]]; then
+        if [[ "$IDENTITY" == "Developer ID Application:"* ]] || \
+           (security find-identity -v -p codesigning 2>/dev/null | grep -F -- "$IDENTITY" | grep -Fq '"Developer ID Application:'); then
+            SIGN_FLAGS=(--options runtime)
+        fi
     fi
     echo "Signing with identity from KONGCLIP_SIGN_IDENTITY"
 elif IDENTITY="$(find_identity "Developer ID Application")" && [[ -n "$IDENTITY" ]]; then
