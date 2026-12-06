@@ -25,9 +25,10 @@ enum PreviewRenderer {
             ImagePreviewContentView(
                 image: thumbnail,
                 title: imageItem?.displayTitle ?? "Screenshot",
-                metadata: "1280 × 800 · PNG"
+                metadata: "1280 × 800 · PNG",
+                ocrText: imageItem?.ocrText
             )
-            .frame(width: previewSize.width, height: previewSize.height)
+            .frame(width: previewSize.width, height: previewSize.height + 52)
         }
         .frame(width: totalSize.width, height: totalSize.height, alignment: .topLeading)
 
@@ -138,7 +139,12 @@ enum PreviewRenderer {
             item(.text(plain: "Design review notes — Q3 launch checklist", rtfData: nil, htmlData: nil), minutesAgo: 30, pinned: true, hash: "p1"),
             item(.url(urlString: "https://developer.apple.com/design/human-interface-guidelines/macos", title: "Human Interface Guidelines — macOS"), minutesAgo: 0, hash: "u1"),
             item(.code(snippet: "const clip = await navigator.clipboard.readText();"), minutesAgo: 1, hash: "c1"),
-            item(.image(filename: "Screenshot 2025-05-14.png", width: 1280, height: 800, byteCount: 412_000, format: "PNG"), minutesAgo: 2, hash: "i1"),
+            ClipItem(
+                kind: .image(filename: "Screenshot 2026-12-06.png", width: 1280, height: 800, byteCount: 412_000, format: "PNG"),
+                contentHash: "i1",
+                createdAt: now.addingTimeInterval(-120),
+                ocrText: "Q4 Revenue Dashboard · $142.8K MRR (+18.4% MoM) · Latency p99 14ms"
+            ),
             item(.text(plain: "Project milestones and owner assignments for the May release", rtfData: nil, htmlData: nil), minutesAgo: 3, hash: "t1"),
             item(.text(plain: "#007AFF", rtfData: nil, htmlData: nil), minutesAgo: 12, hash: "t3")
         ]

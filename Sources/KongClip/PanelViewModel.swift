@@ -21,6 +21,12 @@ final class PanelViewModel: ObservableObject {
     @Published var shortcutDisplay: String
 
     var onPaste: (ClipItem, Bool) -> Void = { _, _ in }
+    var onTransformPaste: (ClipItem, ClipTransform) -> Void = { _, _ in }
+    var onOpenExternal: (ClipItem) -> Void = { _ in }
+    var onPasteOCR: (ClipItem) -> Void = { _ in }
+    var onPasteNextQueue: () -> Void = {}
+    private var appIconCache: [String: NSImage?] = [:]
+    private var appNameCache: [String: String?] = [:]
     private let customThumbnailProvider: ((ClipItem) -> (image: NSImage, byteCost: Int)?)?
     private let customPreviewProvider: ((ClipItem) -> (image: NSImage, byteCost: Int)?)?
     private var toastTask: Task<Void, Never>?
@@ -264,9 +270,69 @@ final class PanelViewModel: ObservableObject {
         item.isPinned ? "Pinned" : RelativeTime.label(for: item.lastUsedAt, now: store.currentDate)
     }
 
+    func compactTimeLabel(for item: ClipItem) -> String {
+        item.isPinned ? "Pinned" : RelativeTime.compactLabel(for: item.lastUsedAt, now: store.currentDate)
+    }
+
+    func sourceAppIcon(for bundleID: String?) -> NSImage? {
+        guard let bundleID, !bundleID.isEmpty else { return nil }
+        if let cached = appIconCache[bundleID] { return cached }
+        if appIconCache.count > 64 { appIconCache.removeAll(keepingCapacity: true) }
+        let icon: NSImage?
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
+            let raw = NSWorkspace.shared.icon(forFile: url.path)
+            raw.size = NSSize(width: 14, height: 14)
+            icon = raw
+        } else {
+            icon = nil
+        }
+        appIconCache[bundleID] = icon
+        return icon
+    }
+
+    func sourceAppName(for bundleID: String?) -> String? {
+        guard let bundleID, !bundleID.isEmpty else { return nil }
+        if let cached = appNameCache[bundleID] { return cached }
+        if appNameCache.count > 64 { appNameCache.removeAll(keepingCapacity: true) }
+        let name: String?
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
+            name = (FileManager.default.displayName(atPath: url.path) as NSString).deletingPathExtension
+        } else {
+            name = nil
+        }
+        appNameCache[bundleID] = name
+        return name
+    }
+
     func paste(_ item: ClipItem, plainTextOnly: Bool) {
         store.selectedID = item.id
         onPaste(item, plainTextOnly)
+    }
+
+    func transformPaste(_ item: ClipItem, transform: ClipTransform) {
+        store.selectedID = item.id
+        onTransformPaste(item, transform)
+    }
+
+    func openExternal(_ item: ClipItem) {
+        onOpenExternal(item)
+    }
+
+    func pasteOCR(_ item: ClipItem) {
+        store.selectedID = item.id
+        onPasteOCR(item)
+    }
+
+    func toggleInQueue(_ item: ClipItem) {
+        store.toggleInPasteQueue(id: item.id)
+    }
+
+    func pasteNextFromQueue() {
+        onPasteNextQueue()
+    }
+
+    func clearPasteQueue() {
+        store.clearPasteQueue()
     }
 
     func togglePin(_ item: ClipItem) {

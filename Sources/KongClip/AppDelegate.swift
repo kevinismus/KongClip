@@ -7,6 +7,7 @@ import KongClipCore
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var store: ClipStore?
     private var settings: AppSettings?
+    private var ocrService: OCRService?
     private var panelController: PanelController?
     private var hotKeyManager: HotKeyManager?
     private var monitor: PasteboardMonitor?
@@ -45,7 +46,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let store = ClipStore(persistence: persistence, persistSynchronously: false)
         store.applySettings(settings.snapshot)
         store.load()
-        let panelController = PanelController(store: store, settings: settings)
+        let ocrService = OCRService { [weak store] itemID, text in
+            store?.updateOCRText(text, for: itemID)
+        }
+        store.onImageIngested = { [weak ocrService, weak store] item, data in
+            let url = store?.imageURL(for: item)
+            ocrService?.enqueue(itemID: item.id, imageData: data, imageURL: url)
+        }
+        let panelController = PanelController(store: store, settings: settings, ocrService: ocrService)
         let hotKeyManager = HotKeyManager { [weak panelController] in panelController?.toggle() }
         var initialShortcutError: String?
         if !hotKeyManager.register(shortcut: settings.snapshot.shortcut) {
@@ -94,7 +102,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             settings: settings,
             activeShortcut: hotKeyManager.activeShortcut,
             openPanel: { [weak panelController] in panelController?.show() },
-            openSettings: { [weak settingsWindow] in settingsWindow?.show() }
+            openSettings: { [weak settingsWindow] in settingsWindow?.show() },
+            pasteNextQueue: { [weak panelController] in panelController?.pasteNextFromQueue() }
         )
         hotKeyManager.onActiveShortcutChange = { [weak menuBar] shortcut in
             menuBar?.updateActiveShortcut(shortcut)
@@ -102,6 +111,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         self.store = store
         self.settings = settings
+        self.ocrService = ocrService
         self.panelController = panelController
         self.hotKeyManager = hotKeyManager
         self.monitor = monitor
@@ -126,6 +136,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         expiryTimer?.invalidate()
         monitor?.stop()
+        ocrService?.stop()
         if let wakeObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
         }

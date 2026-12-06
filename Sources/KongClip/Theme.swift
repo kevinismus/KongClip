@@ -50,23 +50,26 @@ enum Palette {
 }
 
 enum PanelMetrics {
-    static let width: CGFloat = 300
-    static let maxHeight: CGFloat = 320
+    static let width: CGFloat = 320
+    static let maxHeight: CGFloat = 390
     static let windowRadius: CGFloat = 11
     static let rowRadius: CGFloat = 6
     static let headerHeight: CGFloat = 34
+    static let filterBarHeight: CGFloat = 28
+    static let footerHeight: CGFloat = 24
     static let accessibilityStripHeight: CGFloat = 28
     static let listPadding: CGFloat = 5
     static let rowGap: CGFloat = 1
     static let dividerHeight: CGFloat = 9
-    static let emptyStateHeight: CGFloat = 76
+    static let emptyStateHeight: CGFloat = 80
     static let panelBorder: CGFloat = 1
 
     static func rowHeight(_ kind: ClipKindTag) -> CGFloat {
         switch kind {
-        case .text: 28
-        case .code: 28
-        case .url: 38
+        case .text: 30
+        case .code: 30
+        case .url: 40
+        case .files: 40
         case .image: 86
         }
     }
@@ -89,13 +92,13 @@ enum PanelMetrics {
     }
 
     static func panelHeight(pinned: [ClipKindTag], recent: [ClipKindTag], showsAccessibilityStrip: Bool) -> CGFloat {
-        let chrome = headerHeight + panelBorder * 2 + (showsAccessibilityStrip ? accessibilityStripHeight : 0)
+        let chrome = headerHeight + filterBarHeight + footerHeight + panelBorder * 2 + (showsAccessibilityStrip ? accessibilityStripHeight : 0)
         return min(maxHeight, chrome + listHeight(pinned: pinned, recent: recent))
     }
 }
 
 enum ClipKindTag {
-    case text, url, code, image
+    case text, url, code, image, files
 
     init(_ kind: ClipKind) {
         switch kind {
@@ -103,6 +106,7 @@ enum ClipKindTag {
         case .url: self = .url
         case .code: self = .code
         case .image: self = .image
+        case .files: self = .files
         }
     }
 }

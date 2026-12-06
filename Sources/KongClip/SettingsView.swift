@@ -169,6 +169,11 @@ struct HistorySettingsPane: View {
                     ForEach(SettingsSnapshot.supportedRetentionDays, id: \.self) { Text(Self.retentionTitle($0)).tag($0) }
                 }
                 Toggle("Save screenshots & images", isOn: $model.snapshot.captureImages)
+                Toggle(isOn: $model.snapshot.ocrImages) {
+                    Text("Extract text from screenshots (on-device OCR)")
+                    Text("Makes screenshot text searchable and extractable with ⌘O using Apple Vision.")
+                }
+                .disabled(!model.snapshot.captureImages)
             } footer: {
                 Text("Pinned items are never removed automatically.")
                     .font(.system(size: 11))
@@ -245,6 +250,10 @@ struct PrivacySettingsPane: View {
                 Toggle(isOn: $model.snapshot.ignoreConcealedTypes) {
                     Text("Ignore password managers & concealed items")
                     Text("Skips copies marked concealed, transient or auto-generated.")
+                }
+                Toggle(isOn: $model.snapshot.ignoreDetectedSecrets) {
+                    Text("Skip detected API keys & private keys")
+                    Text("Blocks AWS, GitHub, OpenAI, Anthropic, Stripe, Slack, and PEM keys.")
                 }
             }
 
@@ -335,10 +344,16 @@ struct ShortcutsSettingsPane: View {
         return [
             ("Open or close KongClip", model.snapshot.shortcut.displayString),
             ("Move selection", "↑  ↓"),
+            ("Switch filter tab", "Tab  /  ⇧Tab"),
             (plainDefault ? "Paste as plain text" : "Paste", "↩"),
             (plainDefault ? "Paste with formatting" : "Paste as plain text", "⇧↩"),
+            ("Quick Preview (text, code, colors, images)", "Space  /  ⌘Y"),
+            ("Transform & Paste menu", "⌘T"),
+            ("Extract & paste image text (OCR)", "⌘O"),
+            ("Open URL or reveal file", "⌘↩"),
+            ("Add or remove from Paste Queue", "⌘E"),
+            ("Paste next item from Paste Queue", "⇧⌘V"),
             ("Paste item 1–9", "⌘1 – ⌘9"),
-            (plainDefault ? "Paste item 1–9 with formatting" : "Paste item 1–9 as plain text", "⇧⌘1 – ⇧⌘9"),
             ("Pin or unpin", "⌘P"),
             ("Delete item", "⌘⌫"),
             ("Open Settings", "⌘,"),

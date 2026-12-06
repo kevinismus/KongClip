@@ -98,6 +98,28 @@ public enum PanelGeometry {
         return CGRect(x: x, y: y, width: width, height: height)
     }
 
+    public static func sideTextPreviewFrame(
+        panelFrame: CGRect,
+        visibleFrame: CGRect,
+        preferredWidth: CGFloat = 340,
+        preferredHeight: CGFloat = 290,
+        minWidth: CGFloat = 220,
+        padding: CGFloat = 12,
+        gap: CGFloat = 8
+    ) -> CGRect? {
+        let bounds = visibleFrame.insetBy(dx: padding, dy: padding)
+        let rightSpace = bounds.maxX - (panelFrame.maxX + gap)
+        let leftSpace = (panelFrame.minX - gap) - bounds.minX
+        let placeRight = rightSpace >= leftSpace
+        let availableWidth = placeRight ? rightSpace : leftSpace
+        let width = min(preferredWidth, availableWidth)
+        let height = min(preferredHeight, bounds.height)
+        guard width >= minWidth, height >= 120 else { return nil }
+        let x = placeRight ? panelFrame.maxX + gap : panelFrame.minX - gap - width
+        let y = clamp(panelFrame.maxY - height, lower: bounds.minY, upper: bounds.maxY - height)
+        return CGRect(x: x, y: y, width: width, height: height)
+    }
+
     private static func clamp(_ value: CGFloat, lower: CGFloat, upper: CGFloat) -> CGFloat {
         min(max(value, lower), max(lower, upper))
     }

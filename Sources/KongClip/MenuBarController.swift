@@ -11,9 +11,13 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let settings: AppSettings
     private let openPanel: () -> Void
     private let openSettings: () -> Void
+    private let pasteNextQueue: () -> Void
     private var cancellables: Set<AnyCancellable> = []
+    private var pauseUntilDate: Date?
+    private var pauseTimer: Timer?
 
     private let pauseItem = NSMenuItem()
+    private let queueMenuItem = NSMenuItem()
     private let accessibilityItem = NSMenuItem()
     private let loginItem = NSMenuItem()
     private let openItem = NSMenuItem()
@@ -23,18 +27,17 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         settings: AppSettings,
         activeShortcut: HotKeyShortcut?,
         openPanel: @escaping () -> Void,
-        openSettings: @escaping () -> Void
+        openSettings: @escaping () -> Void,
+        pasteNextQueue: @escaping () -> Void = {}
     ) {
         self.store = store
         self.settings = settings
         self.openPanel = openPanel
         self.openSettings = openSettings
+        self.pasteNextQueue = pasteNextQueue
         super.init()
 
-        if let button = statusItem.button {
-            button.image = NSImage(systemSymbolName: "doc.on.clipboard", accessibilityDescription: "KongClip")
-            button.image?.isTemplate = true
-        }
+        updateStatusIcon()
 
         let menu = NSMenu()
         menu.delegate = self
@@ -48,8 +51,12 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         menu.addItem(settingsItem)
         menu.addItem(.separator())
 
-        configure(pauseItem, action: #selector(togglePause))
+        pauseItem.title = "Pause Capture"
         menu.addItem(pauseItem)
+
+        queueMenuItem.title = "Paste Queue"
+        menu.addItem(queueMenuItem)
+
         configure(accessibilityItem, action: #selector(openAccessibilitySettings))
         menu.addItem(accessibilityItem)
         configure(loginItem, action: #selector(toggleLaunchAtLogin))
@@ -65,6 +72,11 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         statusItem.menu = menu
         refresh()
         updateActiveShortcut(activeShortcut)
+
+        store.$isCapturePaused
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.updateStatusIcon() }
+            .store(in: &cancellables)
     }
 
     func updateActiveShortcut(_ shortcut: HotKeyShortcut?) {
@@ -81,8 +93,52 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         refresh()
     }
 
+    private func updateStatusIcon() {
+        guard let button = statusItem.button else { return }
+        let symbol = store.isCapturePaused ? "clipboard" : "doc.on.clipboard"
+        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: store.isCapturePaused ? "KongClip (Paused)" : "KongClip")
+        button.image?.isTemplate = true
+        button.appearsDisabled = store.isCapturePaused
+    }
+
     private func refresh() {
-        pauseItem.title = store.isCapturePaused ? "Resume Capture" : "Pause Capture"
+        if store.isCapturePaused {
+            pauseItem.submenu = nil
+            if let until = pauseUntilDate, until > Date() {
+                let mins = max(1, Int(ceil(until.timeIntervalSinceNow / 60)))
+                pauseItem.title = "Resume Capture (Paused · \(mins)m left)"
+            } else {
+                pauseItem.title = "Resume Capture"
+            }
+            configure(pauseItem, action: #selector(resumeCapture))
+        } else {
+            pauseItem.title = "Pause Capture"
+            pauseItem.action = nil
+            pauseItem.target = nil
+            let sub = NSMenu()
+            sub.addItem(item("Pause for 5 Minutes", action: #selector(pause5Minutes)))
+            sub.addItem(item("Pause for 15 Minutes", action: #selector(pause15Minutes)))
+            sub.addItem(item("Pause Until Resumed", action: #selector(pauseIndefinitely)))
+            pauseItem.submenu = sub
+        }
+
+        let queueCount = store.pasteQueue.count
+        queueMenuItem.title = queueCount > 0 ? "Paste Queue (\(queueCount))" : "Paste Queue"
+        let queueSub = NSMenu()
+        let toggleRec = item(
+            store.isQueueCaptureEnabled ? "Stop Recording Copies to Queue" : "Record New Copies to Queue",
+            action: #selector(toggleQueueCapture)
+        )
+        toggleRec.state = store.isQueueCaptureEnabled ? .on : .off
+        queueSub.addItem(toggleRec)
+        let pasteNext = item("Paste Next Item (\(queueCount))", action: #selector(runPasteNextQueue))
+        pasteNext.isEnabled = queueCount > 0
+        queueSub.addItem(pasteNext)
+        let clearQ = item("Clear Queue", action: #selector(clearQueue))
+        clearQ.isEnabled = queueCount > 0 || store.isQueueCaptureEnabled
+        queueSub.addItem(clearQ)
+        queueMenuItem.submenu = queueSub
+
         let autoPasteEnabled = settings.snapshot.autoPaste
         let trusted = AXIsProcessTrusted()
         if !autoPasteEnabled {
@@ -106,6 +162,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             loginItem.title = "Launch at Login"
             loginItem.state = .off
         }
+        updateStatusIcon()
     }
 
     private func item(_ title: String, action: Selector) -> NSMenuItem {
@@ -123,8 +180,48 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     @objc private func showSettings() { openSettings() }
 
-    @objc private func togglePause() {
-        store.isCapturePaused.toggle()
+    @objc private func pause5Minutes() { pause(for: 5 * 60) }
+
+    @objc private func pause15Minutes() { pause(for: 15 * 60) }
+
+    @objc private func pauseIndefinitely() { pause(for: nil) }
+
+    @objc private func resumeCapture() {
+        pauseTimer?.invalidate()
+        pauseTimer = nil
+        pauseUntilDate = nil
+        store.isCapturePaused = false
+        refresh()
+    }
+
+    private func pause(for seconds: TimeInterval?) {
+        pauseTimer?.invalidate()
+        pauseTimer = nil
+        store.isCapturePaused = true
+        if let seconds {
+            pauseUntilDate = Date().addingTimeInterval(seconds)
+            let timer = Timer(timeInterval: seconds, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated { self?.resumeCapture() }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            pauseTimer = timer
+        } else {
+            pauseUntilDate = nil
+        }
+        refresh()
+    }
+
+    @objc private func toggleQueueCapture() {
+        store.isQueueCaptureEnabled.toggle()
+        refresh()
+    }
+
+    @objc private func runPasteNextQueue() {
+        pasteNextQueue()
+    }
+
+    @objc private func clearQueue() {
+        store.clearPasteQueue()
         refresh()
     }
 

@@ -66,6 +66,13 @@ public struct ClipClassifier: Sendable {
                 return imageClip
             }
         }
+        if let filePaths = snapshot.filePaths {
+            let cleaned = filePaths.filter { !$0.isEmpty }
+            if !cleaned.isEmpty {
+                let hash = Self.sha256Hex(Data(("files\u{0}" + cleaned.joined(separator: "\u{0}")).utf8))
+                return ClassifiedClip(kind: .files(paths: cleaned), contentHash: hash)
+            }
+        }
         guard let string = snapshot.string,
               !string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               string.count <= maxTextLength else { return nil }
