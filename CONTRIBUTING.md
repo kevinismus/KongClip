@@ -18,6 +18,9 @@ swift test
 
 # Build, install to /Applications/KongClip.app, and launch
 ./scripts/install.sh
+
+# Package universal (arm64 + x86_64) DMG, ZIP, and SHA256SUMS.txt
+./scripts/release.sh
 ```
 
 To force ad-hoc signing locally (ignoring Keychain certificates):

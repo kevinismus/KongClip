@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import KongClipCore
 import Combine
 import ImageIO
@@ -17,6 +18,7 @@ final class PanelViewModel: ObservableObject {
     @Published var toast: Toast?
     @Published var openNonce: Int = 0
     @Published var pastePlainByDefault = false
+    @Published var shortcutDisplay: String
 
     var onPaste: (ClipItem, Bool) -> Void = { _, _ in }
     private let customThumbnailProvider: ((ClipItem) -> (image: NSImage, byteCost: Int)?)?
@@ -41,12 +43,14 @@ final class PanelViewModel: ObservableObject {
         store: ClipStore,
         isAccessibilityTrusted: Bool,
         autoPasteEnabled: Bool = true,
+        shortcutDisplay: String = HotKeyShortcut.defaultShortcut.displayString,
         thumbnailProvider: ((ClipItem) -> NSImage?)? = nil,
         previewImageProvider: ((ClipItem) -> NSImage?)? = nil
     ) {
         self.store = store
         self.isAccessibilityTrusted = isAccessibilityTrusted
         self.autoPasteEnabled = autoPasteEnabled
+        self.shortcutDisplay = shortcutDisplay
         if let thumbnailProvider {
             self.customThumbnailProvider = { item in
                 thumbnailProvider(item).map { ($0, Self.estimatedByteCost(of: $0)) }
@@ -295,8 +299,11 @@ final class PanelViewModel: ObservableObject {
     }
 
     func openAccessibilitySettings() {
-        guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") else { return }
-        NSWorkspace.shared.open(url)
+        let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
+        if !AXIsProcessTrustedWithOptions(options),
+           let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(url)
+        }
     }
 
     func showToast(_ toast: Toast, duration: Duration) {

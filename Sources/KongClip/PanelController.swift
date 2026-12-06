@@ -41,7 +41,8 @@ final class PanelController {
         self.model = PanelViewModel(
             store: store,
             isAccessibilityTrusted: AXIsProcessTrusted(),
-            autoPasteEnabled: settings.snapshot.autoPaste
+            autoPasteEnabled: settings.snapshot.autoPaste,
+            shortcutDisplay: settings.snapshot.shortcut.displayString
         )
         let size = CGSize(width: PanelMetrics.width, height: PanelMetrics.maxHeight)
         self.panel = FloatingPanel(contentRect: CGRect(origin: .zero, size: size))
@@ -96,6 +97,7 @@ final class PanelController {
         imagePreviewPanel.appearance = appearance
         model.pastePlainByDefault = snapshot.defaultPastePlainText
         model.autoPasteEnabled = snapshot.autoPaste
+        model.shortcutDisplay = snapshot.shortcut.displayString
         syncImagePreview()
     }
 

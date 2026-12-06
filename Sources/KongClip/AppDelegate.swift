@@ -17,6 +17,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var instanceLockFD: Int32 = -1
     private var cancellables: Set<AnyCancellable> = []
 
+    private static let hasLaunchedBeforeKey = "kongclip.hasLaunchedBefore.v1"
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         let persistence = HistoryPersistence()
         switch acquireInstanceLock(in: persistence) {
@@ -107,6 +109,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.expiryTimer = expiryTimer
         self.wakeObserver = wakeObserver
         self.menuBar = menuBar
+
+        if !UserDefaults.standard.bool(forKey: Self.hasLaunchedBeforeKey) {
+            UserDefaults.standard.set(true, forKey: Self.hasLaunchedBeforeKey)
+            DispatchQueue.main.async { [weak panelController] in
+                panelController?.show()
+            }
+        }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
