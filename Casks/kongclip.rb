@@ -1,6 +1,6 @@
 cask "kongclip" do
   version "1.0.0"
-  sha256 "1cf1945b386f2e344c88946b9c18876976c425df83ab0a61d18c67594a43b5d9"
+  sha256 "6145777bb736c0984f13cc7e3ffc34f6c396655773ca62977be97625e39c41ee"
 
   url "https://github.com/kevinismus/KongClip/releases/download/v#{version}/KongClip-#{version}-universal.dmg"
   name "KongClip"

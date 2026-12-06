@@ -48,9 +48,16 @@ struct ClipRowView: View {
     let item: ClipItem
     let isSelected: Bool
     var pastePlainByDefault = false
+    let sourceAppIcon: NSImage?
+    let timeLabel: String
+    let queuePosition: Int?
     let cachedThumbnail: NSImage?
     let loadThumbnail: () async -> NSImage?
     let onActivate: (Bool) -> Void
+    let onTransform: (ClipTransform) -> Void
+    let onOpenExternal: () -> Void
+    let onPasteOCR: () -> Void
+    let onToggleQueue: () -> Void
     let onTogglePin: () -> Void
     let onDelete: () -> Void
 
@@ -86,6 +93,28 @@ struct ClipRowView: View {
         .contextMenu {
             Button("Paste") { onActivate(false) }
             Button("Paste as Plain Text") { onActivate(true) }
+            if case .image = item.kind {
+                Button(item.hasOCRText ? "Paste Recognized Text (OCR)" : "Extract & Paste Text (OCR)") {
+                    onPasteOCR()
+                }
+            }
+            if case .url = item.kind {
+                Button("Open in Browser") { onOpenExternal() }
+            } else if case .files = item.kind {
+                Button("Reveal in Finder") { onOpenExternal() }
+            }
+            let transforms = ClipTransform.availableTransforms(for: item).filter { $0 != .ocrText }
+            if !transforms.isEmpty {
+                Menu("Transform & Paste") {
+                    ForEach(transforms) { transform in
+                        Button(transform.title) { onTransform(transform) }
+                    }
+                }
+            }
+            Divider()
+            Button(queuePosition != nil ? "Remove from Paste Queue" : "Add to Paste Queue") {
+                onToggleQueue()
+            }
             Button(item.isPinned ? "Unpin" : "Pin") { onTogglePin() }
             Divider()
             Button("Delete", role: .destructive) { onDelete() }
@@ -95,37 +124,98 @@ struct ClipRowView: View {
     }
 
     private var standardRow: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 7) {
+            leadingBadge
             content
                 .frame(maxWidth: .infinity, alignment: .leading)
-            if isHovered || isSelected || item.isPinned {
-                HStack(spacing: 2) {
-                    RowActionButton(
-                        symbol: item.isPinned ? "pin.fill" : "pin",
-                        isActive: item.isPinned,
-                        isRowSelected: isSelected,
-                        isVisible: isHovered || isSelected || item.isPinned,
-                        overImage: false,
-                        helpText: item.isPinned ? "Unpin (⌘P)" : "Pin (⌘P)",
-                        accessibilityText: item.isPinned ? "Unpin item" : "Pin item",
-                        action: onTogglePin
-                    )
-                    if isHovered || isSelected {
-                        RowActionButton(
-                            symbol: "trash",
-                            isActive: false,
-                            isRowSelected: isSelected,
-                            isVisible: true,
-                            overImage: false,
-                            helpText: "Delete (⌘⌫)",
-                            accessibilityText: "Delete item",
-                            action: onDelete
-                        )
-                    }
+            trailingAccessory
+        }
+        .padding(.horizontal, 8)
+    }
+
+    @ViewBuilder
+    private var leadingBadge: some View {
+        if let swatch = ColorSwatch.parse(item.plainText) {
+            swatchDot(swatch)
+        } else if let icon = sourceAppIcon {
+            Image(nsImage: icon)
+                .resizable()
+                .interpolation(.high)
+                .frame(width: 14, height: 14)
+                .accessibilityHidden(true)
+        } else {
+            Image(systemName: fallbackSymbol)
+                .font(.system(size: 10.5, weight: .regular))
+                .foregroundStyle(isSelected ? Palette.selectedInk.opacity(0.85) : Palette.inkFaint)
+                .frame(width: 14, height: 14)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private var fallbackSymbol: String {
+        switch item.kind {
+        case .text: "doc.text"
+        case .url: "globe"
+        case .code: "chevron.left.forwardslash.chevron.right"
+        case .files: "folder"
+        case .image: "photo"
+        }
+    }
+
+    @ViewBuilder
+    private var trailingAccessory: some View {
+        if isHovered || isSelected {
+            HStack(spacing: 2) {
+                if let pos = queuePosition {
+                    queueBadge(pos)
+                }
+                RowActionButton(
+                    symbol: item.isPinned ? "pin.fill" : "pin",
+                    isActive: item.isPinned,
+                    isRowSelected: isSelected,
+                    isVisible: true,
+                    overImage: false,
+                    helpText: item.isPinned ? "Unpin (⌘P)" : "Pin (⌘P)",
+                    accessibilityText: item.isPinned ? "Unpin item" : "Pin item",
+                    action: onTogglePin
+                )
+                RowActionButton(
+                    symbol: "trash",
+                    isActive: false,
+                    isRowSelected: isSelected,
+                    isVisible: true,
+                    overImage: false,
+                    helpText: "Delete (⌘⌫)",
+                    accessibilityText: "Delete item",
+                    action: onDelete
+                )
+            }
+        } else {
+            HStack(spacing: 4) {
+                if let pos = queuePosition {
+                    queueBadge(pos)
+                }
+                if item.isPinned {
+                    Image(systemName: "pin.fill")
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(Palette.inkFaint)
+                } else {
+                    Text(timeLabel)
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(Palette.inkFaint)
+                        .lineLimit(1)
                 }
             }
         }
-        .padding(.horizontal, 8)
+    }
+
+    private func queueBadge(_ position: Int) -> some View {
+        Text("#\(position)")
+            .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+            .foregroundStyle(isSelected ? Palette.selectedFill : Palette.selectedInk)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1)
+            .background(Capsule().fill(isSelected ? Palette.selectedInk : Palette.accent))
     }
 
     private func imageRow(width: Int, height: Int) -> some View {
@@ -162,9 +252,32 @@ struct ClipRowView: View {
             .background(Capsule().fill(isSelected ? Palette.selectedFill : Color.black.opacity(0.58)))
             .padding(5)
         }
+        .overlay(alignment: .bottomTrailing) {
+            if item.hasOCRText {
+                HStack(spacing: 3) {
+                    Image(systemName: "text.viewfinder")
+                        .font(.system(size: 8.5, weight: .semibold))
+                    Text("OCR")
+                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                }
+                .foregroundStyle(Color.white.opacity(0.95))
+                .padding(.horizontal, 5)
+                .padding(.vertical, 2)
+                .background(Capsule().fill(Color.black.opacity(0.62)))
+                .padding(5)
+            }
+        }
         .overlay(alignment: .topTrailing) {
-            if isHovered || isSelected || item.isPinned {
-                HStack(spacing: 1) {
+            if isHovered || isSelected || item.isPinned || queuePosition != nil {
+                HStack(spacing: 2) {
+                    if let pos = queuePosition {
+                        Text("#\(pos)")
+                            .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(Palette.accent))
+                    }
                     RowActionButton(
                         symbol: item.isPinned ? "pin.fill" : "pin",
                         isActive: item.isPinned,
@@ -207,11 +320,8 @@ struct ClipRowView: View {
     @ViewBuilder
     private var content: some View {
         switch item.kind {
-        case let .text(plain, _, _):
-            HStack(spacing: 6) {
-                if let swatch = ColorSwatch.parse(plain) { swatchDot(swatch) }
-                primaryText(item.displayTitle)
-            }
+        case .text:
+            primaryText(item.displayTitle)
         case let .url(urlString, _):
             VStack(alignment: .leading, spacing: 1) {
                 Text(urlString)
@@ -223,10 +333,14 @@ struct ClipRowView: View {
                     subText(subtitle)
                 }
             }
-        case let .code(snippet):
-            HStack(spacing: 6) {
-                if let swatch = ColorSwatch.parse(snippet) { swatchDot(swatch) }
-                codeText
+        case .code:
+            codeText
+        case .files:
+            VStack(alignment: .leading, spacing: 1) {
+                primaryText(item.displayTitle)
+                if let subtitle = item.subtitle, !subtitle.isEmpty {
+                    subText(subtitle)
+                }
             }
         case .image:
             EmptyView()
@@ -245,7 +359,7 @@ struct ClipRowView: View {
         Circle()
             .fill(Color(.sRGB, red: swatch.r, green: swatch.g, blue: swatch.b, opacity: swatch.a))
             .overlay(Circle().strokeBorder(Palette.neutralBorder, lineWidth: 1))
-            .frame(width: 11, height: 11)
+            .frame(width: 12, height: 12)
             .accessibilityHidden(true)
     }
 

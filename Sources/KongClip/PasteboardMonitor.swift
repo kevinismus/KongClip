@@ -16,6 +16,7 @@ final class PasteboardMonitor {
     private static let maxImageFileBytes = 40 * 1024 * 1024
     private static let maxQueuedBytes = 60 * 1024 * 1024
     private static let maxQueuedItems = 8
+    private static let maxCopiedFiles = 100
     private static let fileJobFloorBytes = 2 * 1024 * 1024
     private static let offMainTextThreshold = 10_000
     private static let offMainRichThreshold = 50_000
@@ -27,6 +28,8 @@ final class PasteboardMonitor {
         let capturedAt: Date
         let clearGen: Int
         let estimatedBytes: Int
+        let recordToQueue: Bool
+        let queueOrder: UInt64?
     }
 
     private let store: ClipStore
@@ -81,6 +84,8 @@ final class PasteboardMonitor {
 
         let capturedAt = store.currentDate
         let clearGen = store.clearGeneration
+        let recordToQueue = store.isQueueCaptureEnabled
+        let queueOrder: UInt64? = recordToQueue ? store.nextQueueOrder() : nil
         var (snapshot, imageFileURL) = readSnapshot(types: types, source: source)
         guard pasteboard.changeCount == changeCount else { return }
 
@@ -109,10 +114,20 @@ final class PasteboardMonitor {
                 changeCount: changeCount,
                 capturedAt: capturedAt,
                 clearGen: clearGen,
-                estimatedBytes: estimated
+                estimatedBytes: estimated,
+                recordToQueue: recordToQueue,
+                queueOrder: queueOrder
             ))
         } else {
-            store.capture(snapshot, changeCount: changeCount)
+            guard store.privacyFilter.allows(snapshot),
+                  let clip = store.classifier.classify(snapshot) else { return }
+            store.ingest(
+                clip,
+                sourceBundleID: snapshot.sourceBundleID,
+                capturedAt: capturedAt,
+                enqueueInPasteQueue: recordToQueue,
+                queueOrder: queueOrder
+            )
         }
     }
 
@@ -132,6 +147,7 @@ final class PasteboardMonitor {
         let item = pendingQueue.removeFirst()
         queuedBytes = max(0, queuedBytes - item.estimatedBytes)
         let classifier = store.classifier
+        let privacyFilter = store.privacyFilter
         let maxBytes = Self.maxImageFileBytes
 
         workerTask = Task.detached(priority: .userInitiated) { [weak self] in
@@ -142,7 +158,8 @@ final class PasteboardMonitor {
                     resolvedSnapshot.imageTitle = imageFileURL.lastPathComponent
                 }
             }
-            let clip = Task.isCancelled ? nil : classifier.classify(resolvedSnapshot)
+            let allowed = !Task.isCancelled && privacyFilter.allows(resolvedSnapshot)
+            let clip = allowed ? classifier.classify(resolvedSnapshot) : nil
             await MainActor.run { [weak self] in
                 guard let self else { return }
                 self.workerTask = nil
@@ -151,9 +168,16 @@ final class PasteboardMonitor {
                     if case .image = clip.kind { isImage = true } else { isImage = false }
                     if self.store.clearGeneration == item.clearGen,
                        self.store.shouldCapture(changeCount: item.changeCount),
-                       self.store.privacyFilter.allows(resolvedSnapshot),
+                       self.store.privacyFilter.allows(types: resolvedSnapshot.types, sourceBundleID: resolvedSnapshot.sourceBundleID),
+                       (!self.store.privacyFilter.ignoreDetectedSecrets || allowed),
                        (!isImage || self.store.captureImages) {
-                        self.store.ingest(clip, sourceBundleID: resolvedSnapshot.sourceBundleID, capturedAt: item.capturedAt)
+                        self.store.ingest(
+                            clip,
+                            sourceBundleID: resolvedSnapshot.sourceBundleID,
+                            capturedAt: item.capturedAt,
+                            enqueueInPasteQueue: item.recordToQueue,
+                            queueOrder: item.queueOrder
+                        )
                     }
                 }
                 self.drainQueueIfNeeded()
@@ -166,20 +190,29 @@ final class PasteboardMonitor {
         let hasFileURL = typeSet.contains(NSPasteboard.PasteboardType.fileURL.rawValue)
         var imageData: Data?
         var imageFileURL: URL?
+        var filePaths: [String]?
 
-        if store.captureImages {
-            if hasFileURL {
-                imageFileURL = readImageFileURLFromPasteboard()
-                if imageFileURL == nil,
-                   typeSet.contains(NSPasteboard.PasteboardType.png.rawValue)
-                    || typeSet.contains(UTType.jpeg.identifier)
-                    || typeSet.contains(UTType.heic.identifier)
-                    || typeSet.contains(UTType.webP.identifier) {
-                    imageData = readInlineImageData(excludingTIFF: true)
+        if hasFileURL {
+            let copiedFiles = readFileURLsFromPasteboard()
+            if store.captureImages,
+               copiedFiles.count == 1,
+               let single = copiedFiles.first,
+               let utType = UTType(filenameExtension: single.pathExtension),
+               utType.conforms(to: .image) {
+                imageFileURL = single
+            } else if !copiedFiles.isEmpty {
+                if copiedFiles.count <= Self.maxCopiedFiles {
+                    filePaths = copiedFiles.map(\.path)
                 }
-            } else {
-                imageData = readInlineImageData(excludingTIFF: false)
+            } else if store.captureImages,
+                      typeSet.contains(NSPasteboard.PasteboardType.png.rawValue)
+                       || typeSet.contains(UTType.jpeg.identifier)
+                       || typeSet.contains(UTType.heic.identifier)
+                       || typeSet.contains(UTType.webP.identifier) {
+                imageData = readInlineImageData(excludingTIFF: true)
             }
+        } else if store.captureImages {
+            imageData = readInlineImageData(excludingTIFF: false)
         }
 
         var text = pasteboard.string(forType: .string)
@@ -196,6 +229,7 @@ final class PasteboardMonitor {
             htmlData: pasteboard.data(forType: .html),
             imageData: imageData,
             urlTitle: pasteboard.string(forType: NSPasteboard.PasteboardType("public.url-name")),
+            filePaths: filePaths,
             sourceBundleID: source
         )
         return (snapshot, imageFileURL)
@@ -211,16 +245,12 @@ final class PasteboardMonitor {
         return nil
     }
 
-    private func readImageFileURLFromPasteboard() -> URL? {
+    private func readFileURLsFromPasteboard() -> [URL] {
         guard let urls = pasteboard.readObjects(
             forClasses: [NSURL.self],
             options: [.urlReadingFileURLsOnly: true]
-        ) as? [URL],
-            urls.count == 1,
-            let url = urls.first,
-            let utType = UTType(filenameExtension: url.pathExtension),
-            utType.conforms(to: .image) else { return nil }
-        return url
+        ) as? [URL] else { return [] }
+        return urls
     }
 
     private nonisolated static func readBoundedRegularFile(at url: URL, maxBytes: Int) -> Data? {

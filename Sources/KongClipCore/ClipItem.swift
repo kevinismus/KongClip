@@ -9,6 +9,7 @@ public struct ClipItem: Codable, Identifiable, Equatable, Sendable {
     public var isPinned: Bool
     public var sourceBundleID: String?
     public var title: String?
+    public var ocrText: String?
 
     public init(
         id: UUID = UUID(),
@@ -18,7 +19,8 @@ public struct ClipItem: Codable, Identifiable, Equatable, Sendable {
         lastUsedAt: Date? = nil,
         isPinned: Bool = false,
         sourceBundleID: String? = nil,
-        title: String? = nil
+        title: String? = nil,
+        ocrText: String? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -28,6 +30,24 @@ public struct ClipItem: Codable, Identifiable, Equatable, Sendable {
         self.isPinned = isPinned
         self.sourceBundleID = sourceBundleID
         self.title = title
+        self.ocrText = ocrText
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, kind, contentHash, createdAt, lastUsedAt, isPinned, sourceBundleID, title, ocrText
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        kind = try container.decode(ClipKind.self, forKey: .kind)
+        contentHash = try container.decode(String.self, forKey: .contentHash)
+        createdAt = try container.decode(Date.self, forKey: .createdAt)
+        lastUsedAt = try container.decode(Date.self, forKey: .lastUsedAt)
+        isPinned = try container.decode(Bool.self, forKey: .isPinned)
+        sourceBundleID = try container.decodeIfPresent(String.self, forKey: .sourceBundleID)
+        title = try container.decodeIfPresent(String.self, forKey: .title)
+        ocrText = try container.decodeIfPresent(String.self, forKey: .ocrText)
     }
 }
 
@@ -35,6 +55,11 @@ extension ClipItem {
     public var imageFilename: String? {
         if case let .image(filename, _, _, _, _) = kind { return filename }
         return nil
+    }
+
+    public var hasOCRText: Bool {
+        guard let ocrText else { return false }
+        return !ocrText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     public var displayTitle: String {
@@ -48,6 +73,11 @@ extension ClipItem {
         case let .image(filename, _, _, _, _):
             if let title, !title.isEmpty { return title }
             return Self.isGeneratedImageName(filename) ? "Copied Image" : filename
+        case let .files(paths):
+            guard let first = paths.first else { return "Copied Files" }
+            let name = (first as NSString).lastPathComponent
+            if paths.count == 1 { return name }
+            return "\(name) +\(paths.count - 1) more"
         }
     }
 
@@ -60,6 +90,10 @@ extension ClipItem {
             return URL(string: urlString)?.host()
         case let .image(_, width, height, _, format):
             return "\(width) × \(height) · \(format.uppercased()) Image"
+        case let .files(paths):
+            guard let first = paths.first else { return nil }
+            let dir = ((first as NSString).deletingLastPathComponent as NSString).abbreviatingWithTildeInPath
+            return paths.count == 1 ? dir : "\(paths.count) files · \(dir)"
         }
     }
 
@@ -69,12 +103,35 @@ extension ClipItem {
         case let .url(urlString, _): return urlString
         case let .code(snippet): return snippet
         case let .image(filename, _, _, _, _): return filename
+        case let .files(paths): return paths.joined(separator: "\n")
+        }
+    }
+
+    public var metadataSummary: String {
+        switch kind {
+        case let .text(plain, _, _), let .code(plain):
+            let chars = plain.count
+            let lines = plain.reduce(into: 1) { if $1 == "\n" { $0 += 1 } }
+            let words = plain.split(whereSeparator: \.isWhitespace).count
+            if lines > 1 {
+                return "\(lines) lines · \(words) words · \(chars) chars"
+            }
+            return "\(words) \(words == 1 ? "word" : "words") · \(chars) chars"
+        case let .url(urlString, _):
+            return URL(string: urlString)?.host() ?? "URL"
+        case let .image(_, width, height, byteCount, format):
+            let kb = max(1, byteCount / 1024)
+            let sizeStr = kb >= 1024 ? String(format: "%.1f MB", Double(kb) / 1024.0) : "\(kb) KB"
+            return "\(width) × \(height) · \(format.uppercased()) · \(sizeStr)"
+        case let .files(paths):
+            return "\(paths.count) \(paths.count == 1 ? "file" : "files")"
         }
     }
 
     public var searchableText: String {
         var parts = [displayTitle, plainText]
         if let subtitle { parts.append(subtitle) }
+        if let ocrText, !ocrText.isEmpty { parts.append(ocrText) }
         if let sourceBundleID { parts.append(sourceBundleID) }
         return parts.joined(separator: "\n")
     }
@@ -86,38 +143,7 @@ extension ClipItem {
     }
 
     public func matchesTrimmed(_ trimmed: String) -> Bool {
-        if plainText.localizedCaseInsensitiveContains(trimmed) { return true }
-        if let title, title.localizedCaseInsensitiveContains(trimmed) { return true }
-        if let subtitle, subtitle.localizedCaseInsensitiveContains(trimmed) { return true }
-        if let sourceBundleID, sourceBundleID.localizedCaseInsensitiveContains(trimmed) { return true }
-        switch kind {
-        case .image:
-            return displayTitle.localizedCaseInsensitiveContains(trimmed)
-        case let .text(plain, _, _):
-            return trimmed.contains(" ") && Self.collapsedWhitespace(plain).localizedCaseInsensitiveContains(trimmed)
-        case let .code(snippet):
-            return trimmed.contains(" ") && Self.collapsedWhitespace(snippet).localizedCaseInsensitiveContains(trimmed)
-        case .url:
-            return false
-        }
-    }
-
-    private static func collapsedWhitespace(_ text: String) -> String {
-        var result = ""
-        result.reserveCapacity(text.count)
-        var pendingSpace = false
-        for char in text {
-            if char.isNewline || char == " " || char == "\t" {
-                if !result.isEmpty { pendingSpace = true }
-                continue
-            }
-            if pendingSpace {
-                result.append(" ")
-                pendingSpace = false
-            }
-            result.append(char)
-        }
-        return result
+        ClipSearchEngine.matchScore(item: self, query: trimmed) != nil
     }
 
     private static func singleLine(_ text: String, maxChars: Int = 240) -> String {

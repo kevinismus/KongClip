@@ -42,7 +42,9 @@ public struct SettingsSnapshot: Codable, Equatable, Sendable {
     public var maxUnpinnedItems = 100
     public var retentionDays = 7
     public var captureImages = true
+    public var ocrImages = true
     public var ignoreConcealedTypes = true
+    public var ignoreDetectedSecrets = true
     public var ignoredBundleIDs: [String] = SettingsSnapshot.defaultIgnoredBundleIDs
     public var themeOverride: ThemePreference = .system
 
@@ -50,7 +52,7 @@ public struct SettingsSnapshot: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case shortcut, popupPlacement, autoPaste, defaultPastePlainText, showImagePreviewPopover
-        case maxUnpinnedItems, retentionDays, captureImages, ignoreConcealedTypes, ignoredBundleIDs, themeOverride
+        case maxUnpinnedItems, retentionDays, captureImages, ocrImages, ignoreConcealedTypes, ignoreDetectedSecrets, ignoredBundleIDs, themeOverride
     }
 
     /// Decodes each field independently so a missing or unreadable field falls back to its default
@@ -69,7 +71,9 @@ public struct SettingsSnapshot: Codable, Equatable, Sendable {
         maxUnpinnedItems = value(.maxUnpinnedItems, defaults.maxUnpinnedItems)
         retentionDays = value(.retentionDays, defaults.retentionDays)
         captureImages = value(.captureImages, defaults.captureImages)
+        ocrImages = value(.ocrImages, defaults.ocrImages)
         ignoreConcealedTypes = value(.ignoreConcealedTypes, defaults.ignoreConcealedTypes)
+        ignoreDetectedSecrets = value(.ignoreDetectedSecrets, defaults.ignoreDetectedSecrets)
         ignoredBundleIDs = value(.ignoredBundleIDs, defaults.ignoredBundleIDs)
         themeOverride = value(.themeOverride, defaults.themeOverride)
         self = sanitized()
@@ -90,6 +94,10 @@ public struct SettingsSnapshot: Codable, Equatable, Sendable {
     }
 
     public var privacyFilter: PasteboardPrivacyFilter {
-        PasteboardPrivacyFilter(ignoreConcealedTypes: ignoreConcealedTypes, blockedBundleIDs: Set(ignoredBundleIDs))
+        PasteboardPrivacyFilter(
+            ignoreConcealedTypes: ignoreConcealedTypes,
+            ignoreDetectedSecrets: ignoreDetectedSecrets,
+            blockedBundleIDs: Set(ignoredBundleIDs)
+        )
     }
 }

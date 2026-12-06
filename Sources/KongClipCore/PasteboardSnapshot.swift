@@ -8,6 +8,7 @@ public struct PasteboardSnapshot: Equatable, Sendable {
     public var imageData: Data?
     public var imageTitle: String?
     public var urlTitle: String?
+    public var filePaths: [String]?
     public var sourceBundleID: String?
 
     public init(
@@ -18,6 +19,7 @@ public struct PasteboardSnapshot: Equatable, Sendable {
         imageData: Data? = nil,
         imageTitle: String? = nil,
         urlTitle: String? = nil,
+        filePaths: [String]? = nil,
         sourceBundleID: String? = nil
     ) {
         self.types = types
@@ -27,6 +29,7 @@ public struct PasteboardSnapshot: Equatable, Sendable {
         self.imageData = imageData
         self.imageTitle = imageTitle
         self.urlTitle = urlTitle
+        self.filePaths = filePaths
         self.sourceBundleID = sourceBundleID
     }
 }

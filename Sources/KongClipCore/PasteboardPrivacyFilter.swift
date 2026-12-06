@@ -23,14 +23,17 @@ public struct PasteboardPrivacyFilter: Sendable {
     ]
 
     public var ignoreConcealedTypes: Bool
+    public var ignoreDetectedSecrets: Bool
     /// The complete list of source apps whose copies are never captured.
     public var blockedBundleIDs: Set<String>
 
     public init(
         ignoreConcealedTypes: Bool = true,
+        ignoreDetectedSecrets: Bool = true,
         blockedBundleIDs: Set<String> = PasteboardPrivacyFilter.defaultBlockedBundleIDs
     ) {
         self.ignoreConcealedTypes = ignoreConcealedTypes
+        self.ignoreDetectedSecrets = ignoreDetectedSecrets
         self.blockedBundleIDs = blockedBundleIDs
     }
 
@@ -41,6 +44,8 @@ public struct PasteboardPrivacyFilter: Sendable {
     }
 
     public func allows(_ snapshot: PasteboardSnapshot) -> Bool {
-        allows(types: snapshot.types, sourceBundleID: snapshot.sourceBundleID)
+        guard allows(types: snapshot.types, sourceBundleID: snapshot.sourceBundleID) else { return false }
+        if ignoreDetectedSecrets, let text = snapshot.string, SecretDetector.containsSecret(text) { return false }
+        return true
     }
 }

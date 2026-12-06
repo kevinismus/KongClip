@@ -13,8 +13,10 @@ struct ClipboardPanelView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
+            filterBar
             if model.showsAccessibilityStrip { accessibilityStrip }
             list
+            footer
         }
         .padding(PanelMetrics.panelBorder)
         .frame(width: PanelMetrics.width)
@@ -34,14 +36,61 @@ struct ClipboardPanelView: View {
                 .font(.system(size: 12, weight: .regular))
                 .foregroundStyle(Palette.inkSecondary)
                 .frame(width: 14, height: 14)
-            SearchField(text: $store.searchQuery, placeholder: "Search…")
+            SearchField(text: $store.searchQuery, placeholder: "Search text, OCR, type:url…")
                 .frame(height: 18)
+            if !store.pasteQueue.isEmpty {
+                Button(action: model.pasteNextFromQueue) {
+                    Text("Queue \(store.pasteQueue.count)")
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(Palette.selectedInk)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(Palette.accent))
+                }
+                .buttonStyle(.plain)
+                .help("Paste next queued item (⇧⌘V)")
+            }
             if store.hasUnpinnedItems {
                 HoverButton(title: "Clear", action: model.clearAll)
             }
         }
         .padding(.horizontal, 10)
         .frame(height: PanelMetrics.headerHeight - 1)
+        .overlay(alignment: .bottom) { Rectangle().fill(Palette.hairline).frame(height: 1).offset(y: 1) }
+        .padding(.bottom, 1)
+    }
+
+    private var filterBar: some View {
+        HStack(spacing: 4) {
+            ForEach(ClipFilter.allCases) { filter in
+                let isSelected = store.activeFilter == filter
+                Button {
+                    store.activeFilter = filter
+                } label: {
+                    Text(filter.title)
+                        .font(.system(size: 10.5, weight: isSelected ? .semibold : .regular))
+                        .foregroundStyle(isSelected ? Palette.ink : Palette.inkSecondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .fill(isSelected ? Palette.tabSelectedFill : .clear)
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            Spacer(minLength: 0)
+            if !store.pasteQueue.isEmpty {
+                Button("Reset", action: model.clearPasteQueue)
+                    .buttonStyle(.plain)
+                    .font(.system(size: 10))
+                    .foregroundStyle(Palette.inkFaint)
+                    .help("Clear paste queue")
+            }
+        }
+        .padding(.horizontal, 8)
+        .frame(height: PanelMetrics.filterBarHeight - 1)
         .overlay(alignment: .bottom) { Rectangle().fill(Palette.hairline).frame(height: 1).offset(y: 1) }
         .padding(.bottom, 1)
     }
@@ -117,9 +166,16 @@ struct ClipboardPanelView: View {
                     item: item,
                     isSelected: store.selectedID == item.id,
                     pastePlainByDefault: model.pastePlainByDefault,
+                    sourceAppIcon: model.sourceAppIcon(for: item.sourceBundleID),
+                    timeLabel: model.compactTimeLabel(for: item),
+                    queuePosition: store.pasteQueuePosition(of: item.id),
                     cachedThumbnail: model.cachedThumbnail(for: item),
                     loadThumbnail: { await model.loadThumbnail(for: item) },
                     onActivate: { plain in model.paste(item, plainTextOnly: plain) },
+                    onTransform: { transform in model.transformPaste(item, transform: transform) },
+                    onOpenExternal: { model.openExternal(item) },
+                    onPasteOCR: { model.pasteOCR(item) },
+                    onToggleQueue: { model.toggleInQueue(item) },
                     onTogglePin: { model.togglePin(item) },
                     onDelete: { model.delete(item) }
                 )
@@ -128,13 +184,51 @@ struct ClipboardPanelView: View {
         }
     }
 
+    private var footer: some View {
+        HStack(spacing: 8) {
+            hint("↩", "Paste")
+            if let selected = store.selectedItem {
+                if case .image = selected.kind {
+                    hint("⌘O", "OCR")
+                } else if case .url = selected.kind {
+                    hint("⌘↩", "Open")
+                    hint("⌘T", "Transform")
+                } else {
+                    hint("⌘Y", "Preview")
+                    hint("⌘T", "Transform")
+                }
+            }
+            Spacer(minLength: 0)
+            Text("Tab Filter")
+                .font(.system(size: 10))
+                .foregroundStyle(Palette.inkFaint)
+        }
+        .padding(.horizontal, 10)
+        .frame(height: PanelMetrics.footerHeight)
+        .overlay(alignment: .top) { Rectangle().fill(Palette.hairline).frame(height: 1) }
+    }
+
+    private func hint(_ key: String, _ label: String) -> some View {
+        HStack(spacing: 3) {
+            Text(key)
+                .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                .foregroundStyle(Palette.inkSecondary)
+                .padding(.horizontal, 4)
+                .padding(.vertical, 1)
+                .background(RoundedRectangle(cornerRadius: 3.5, style: .continuous).fill(Palette.keycapFill))
+            Text(label)
+                .font(.system(size: 10))
+                .foregroundStyle(Palette.inkFaint)
+        }
+    }
+
     private var emptyState: some View {
-        let searching = !store.searchQuery.trimmingCharacters(in: .whitespaces).isEmpty
+        let searching = !store.searchQuery.trimmingCharacters(in: .whitespaces).isEmpty || store.activeFilter != .all
         return VStack(spacing: 4) {
             Text(searching ? "No matches" : "Clipboard is empty")
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(Palette.ink)
-            Text(searching ? "Try another search." : "Copy text or screenshots, then press \(model.shortcutDisplay) anytime.")
+            Text(searching ? "Try another search or press Tab to switch filters." : "Copy text or screenshots, then press \(model.shortcutDisplay) anytime.")
                 .font(.system(size: 11.5))
                 .foregroundStyle(Palette.inkSecondary)
                 .multilineTextAlignment(.center)
@@ -164,7 +258,7 @@ struct ClipboardPanelView: View {
             .background(Capsule().fill(Palette.windowFallback))
             .overlay(Capsule().strokeBorder(Palette.neutralBorder, lineWidth: 1))
             .shadow(color: .black.opacity(0.2), radius: 8, y: 4)
-            .padding(.bottom, 10)
+            .padding(.bottom, 30)
             .transition(.opacity.combined(with: .offset(y: 8)))
             .accessibilityElement(children: .combine)
         }

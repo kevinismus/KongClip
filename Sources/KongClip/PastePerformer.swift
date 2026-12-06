@@ -4,7 +4,7 @@ import Carbon.HIToolbox
 import KongClipCore
 
 /// Provides `.tiff` on demand from PNG bytes only when the receiving app requests TIFF,
-/// avoiding a synchronous 40–100 MB bitmap conversion on every image paste.
+/// avoiding a synchronous 40-100 MB bitmap conversion on every image paste.
 private final class LazyTIFFDataProvider: NSObject, NSPasteboardItemDataProvider {
     private let pngData: Data
     private let onFinish: () -> Void
@@ -32,6 +32,22 @@ struct PastePerformer {
 
     @discardableResult
     func write(_ item: ClipItem, plainTextOnly: Bool) -> Int? {
+        if case let .files(paths) = item.kind {
+            let existingURLs = paths
+                .map { URL(fileURLWithPath: $0) }
+                .filter { FileManager.default.fileExists(atPath: $0.path) }
+            if !plainTextOnly, !existingURLs.isEmpty {
+                pasteboard.clearContents()
+                Self.activeTIFFProvider = nil
+                guard pasteboard.writeObjects(existingURLs as [NSURL]) else { return nil }
+                let changeCount = pasteboard.changeCount
+                store.markSelfWrite(changeCount: changeCount)
+                store.markUsed(id: item.id)
+                return changeCount
+            }
+            return writeTransformed(paths.joined(separator: "\n"), itemID: item.id)
+        }
+
         let pbItem = NSPasteboardItem()
         var pendingProvider: LazyTIFFDataProvider?
 
@@ -62,6 +78,8 @@ struct PastePerformer {
                 // Fail cleanly before clearing the user's current clipboard.
                 return nil
             }
+        case .files:
+            return nil
         }
 
         pasteboard.clearContents()
@@ -73,6 +91,19 @@ struct PastePerformer {
         let changeCount = pasteboard.changeCount
         store.markSelfWrite(changeCount: changeCount)
         store.markUsed(id: item.id)
+        return changeCount
+    }
+
+    @discardableResult
+    func writeTransformed(_ text: String, itemID: UUID) -> Int? {
+        let pbItem = NSPasteboardItem()
+        pbItem.setString(text, forType: .string)
+        pasteboard.clearContents()
+        Self.activeTIFFProvider = nil
+        guard pasteboard.writeObjects([pbItem]) else { return nil }
+        let changeCount = pasteboard.changeCount
+        store.markSelfWrite(changeCount: changeCount)
+        store.markUsed(id: itemID)
         return changeCount
     }
 
@@ -122,6 +153,8 @@ struct PastePerformer {
         down.flags = .maskCommand
         up.flags = .maskCommand
         down.postToPid(pid)
-        up.postToPid(pid)
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(8)) {
+            up.postToPid(pid)
+        }
     }
 }

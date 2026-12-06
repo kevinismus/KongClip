@@ -217,8 +217,8 @@ let socialPNG = drawCard(
     width: 1280,
     height: 640,
     headline: "Win+V clipboard\nhistory for macOS.",
-    subtitle: "Cursor-near native popover with instant search, screenshot previews, and privacy filters.",
-    badges: ["Swift 6", "1.6 MB DMG", "Zero Dependencies", "MIT Free"],
+    subtitle: "Native Swift 6 popover with on-device Vision OCR, fuzzy search, transforms, and secret blocking.",
+    badges: ["Swift 6", "2.0 MB DMG", "On-Device OCR", "0 Dependencies", "MIT Free"],
     footer: "github.com/kevinismus/KongClip  ·  macOS 14+ Universal"
 )
 
@@ -226,8 +226,8 @@ let xPNG = drawCard(
     width: 1600,
     height: 900,
     headline: "Win+V clipboard\nhistory for macOS.",
-    subtitle: "Free, open-source, native Swift 6. Opens at your cursor with ⌃⌥V, previews screenshots, and skips passwords.",
-    badges: ["1.6 MB DMG", "~30 MB RAM", "0 Dependencies", "Apple Silicon + Intel", "MIT Free"],
+    subtitle: "Free, open-source Swift 6. Opens at your cursor with ⌃⌥V, searches screenshot text via Apple Vision, transforms on paste, and blocks leaked keys.",
+    badges: ["2.0 MB DMG", "On-Device OCR", "0 Dependencies", "Apple Silicon + Intel", "MIT Free"],
     footer: "github.com/kevinismus/KongClip  ·  Free forever, no strings attached"
 )
 
