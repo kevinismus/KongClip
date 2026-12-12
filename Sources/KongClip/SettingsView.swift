@@ -170,8 +170,8 @@ struct HistorySettingsPane: View {
                 }
                 Toggle("Save screenshots & images", isOn: $model.snapshot.captureImages)
                 Toggle(isOn: $model.snapshot.ocrImages) {
-                    Text("Extract text from screenshots (on-device OCR)")
-                    Text("Makes screenshot text searchable and extractable with ⌘O using Apple Vision.")
+                    Text("Index screenshot text for search")
+                    Text("Uses on-device OCR. You can still extract text with ⌘O when this is off.")
                 }
                 .disabled(!model.snapshot.captureImages)
             } footer: {
@@ -253,8 +253,13 @@ struct PrivacySettingsPane: View {
                 }
                 Toggle(isOn: $model.snapshot.ignoreDetectedSecrets) {
                     Text("Skip detected API keys & private keys")
-                    Text("Blocks AWS, GitHub, OpenAI, Anthropic, Stripe, Slack, and PEM keys.")
+                    Text("Filters copied text and recognised text. Images need a separate scan.")
                 }
+                Toggle(isOn: $model.snapshot.screenImagesBeforeSaving) {
+                    Text("Scan images before saving")
+                    Text("Uses on-device OCR even when text indexing is off. Skips images if a key is detected or the scan fails. OCR can miss secrets.")
+                }
+                .disabled(!model.snapshot.captureImages)
             }
 
             Section {

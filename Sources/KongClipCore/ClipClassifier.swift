@@ -6,8 +6,17 @@ import UniformTypeIdentifiers
 public struct ClassifiedClip: Equatable, Sendable {
     public var kind: ClipKind
     public var contentHash: String
-    public var imageData: Data?
+    public let imageData: Data?
     public var title: String?
+    // nil means unscreened. An empty string is a successful scan with no text.
+    public private(set) var screenedText: String?
+
+    public mutating func screenImage(recognize: (Data) -> String?) {
+        screenedText = nil
+        guard let imageData, let text = recognize(imageData),
+              !SecretDetector.containsSecret(text) else { return }
+        screenedText = String(text.prefix(16_000))
+    }
 
     public init(kind: ClipKind, contentHash: String, imageData: Data? = nil, title: String? = nil) {
         self.kind = kind

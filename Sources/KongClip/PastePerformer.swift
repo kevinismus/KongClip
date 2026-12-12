@@ -33,19 +33,19 @@ struct PastePerformer {
     @discardableResult
     func write(_ item: ClipItem, plainTextOnly: Bool) -> Int? {
         if case let .files(paths) = item.kind {
-            let existingURLs = paths
-                .map { URL(fileURLWithPath: $0) }
-                .filter { FileManager.default.fileExists(atPath: $0.path) }
-            if !plainTextOnly, !existingURLs.isEmpty {
-                pasteboard.clearContents()
-                Self.activeTIFFProvider = nil
-                guard pasteboard.writeObjects(existingURLs as [NSURL]) else { return nil }
-                let changeCount = pasteboard.changeCount
-                store.markSelfWrite(changeCount: changeCount)
-                store.markUsed(id: item.id)
-                return changeCount
+            guard !paths.isEmpty else { return nil }
+            if plainTextOnly {
+                return writeTransformed(paths.joined(separator: "\n"), itemID: item.id)
             }
-            return writeTransformed(paths.joined(separator: "\n"), itemID: item.id)
+            guard paths.allSatisfy({ FileManager.default.fileExists(atPath: $0) }) else { return nil }
+            let urls = paths.map { NSURL(fileURLWithPath: $0) }
+            pasteboard.clearContents()
+            Self.activeTIFFProvider = nil
+            guard pasteboard.writeObjects(urls) else { return nil }
+            let changeCount = pasteboard.changeCount
+            store.markSelfWrite(changeCount: changeCount)
+            store.markUsed(id: item.id)
+            return changeCount
         }
 
         let pbItem = NSPasteboardItem()

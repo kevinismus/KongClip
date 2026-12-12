@@ -44,7 +44,12 @@ public enum ClipSearchEngine {
         public var filterOverride: ClipFilter?
         public var colorOnly: Bool = false
         public var filesOnly: Bool = false
+        public var sourceApp: String?
         public var textQuery: String = ""
+    }
+
+    static func queryTokens(_ raw: String) -> [String] {
+        raw.matches(of: #/(?i)app:"[^"]+"|\S+/#).map { String($0.output) }
     }
 
     public static func parseQuery(_ raw: String) -> ParsedQuery {
@@ -53,7 +58,7 @@ public enum ClipSearchEngine {
 
         var parsed = ParsedQuery()
         var freeTokens: [String] = []
-        for token in trimmed.split(whereSeparator: \.isWhitespace).map(String.init) {
+        for token in queryTokens(trimmed) {
             let lower = token.lowercased()
             switch lower {
             case "type:image", "type:images", "type:img", "is:image":
@@ -68,6 +73,9 @@ public enum ClipSearchEngine {
                 parsed.colorOnly = true
             case "type:file", "type:files", "is:file":
                 parsed.filesOnly = true
+            case _ where lower.hasPrefix("app:") && lower.count > 4:
+                let source = String(token.dropFirst(4)).trimmingCharacters(in: CharacterSet(charactersIn: "\" "))
+                if !source.isEmpty { parsed.sourceApp = source }
             default:
                 freeTokens.append(token)
             }
@@ -79,7 +87,8 @@ public enum ClipSearchEngine {
     public static func filterAndRank(
         items: [ClipItem],
         query rawQuery: String,
-        activeFilter: ClipFilter
+        activeFilter: ClipFilter,
+        appName: (String) -> String? = { _ in nil }
     ) -> (pinned: [ClipItem], recent: [ClipItem]) {
         let parsed = parseQuery(rawQuery)
         let effectiveFilter = parsed.filterOverride ?? activeFilter
@@ -95,11 +104,17 @@ public enum ClipSearchEngine {
                 if case .files = item.kind {} else { continue }
             }
 
+            let name = parsed.sourceApp == nil && freeQuery.isEmpty ? nil : item.sourceBundleID.flatMap(appName)
+            if let source = parsed.sourceApp {
+                guard name?.localizedCaseInsensitiveContains(source) == true ||
+                      item.sourceBundleID?.localizedCaseInsensitiveContains(source) == true else { continue }
+            }
+
             let score: Int
             if freeQuery.isEmpty {
                 score = 0
             } else {
-                guard let matchedScore = matchScore(item: item, query: freeQuery) else { continue }
+                guard let matchedScore = matchScore(item: item, query: freeQuery, appName: name) else { continue }
                 score = matchedScore
             }
 
@@ -122,14 +137,16 @@ public enum ClipSearchEngine {
         return (pinnedScored.map(\.item), recentScored.map(\.item))
     }
 
-    public static func matchScore(item: ClipItem, query: String) -> Int? {
+    public static func matchScore(item: ClipItem, query: String, appName: String? = nil) -> Int? {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !q.isEmpty else { return 0 }
 
-        var fields: [(text: String, weight: Int)] = [
-            (item.displayTitle, 40),
-            (item.plainText, 20)
-        ]
+        var fields: [(text: String, weight: Int)] = [(item.displayTitle, 40)]
+        switch item.kind {
+        case .image: break // The backing filename is a content hash.
+        default: fields.append((item.plainText, 20))
+        }
+        if let appName { fields.append((appName, 12)) }
         if let title = item.title, !title.isEmpty {
             fields.append((title, 35))
         }

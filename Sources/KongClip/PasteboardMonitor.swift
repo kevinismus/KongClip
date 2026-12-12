@@ -28,7 +28,7 @@ final class PasteboardMonitor {
         let capturedAt: Date
         let clearGen: Int
         let estimatedBytes: Int
-        let recordToQueue: Bool
+        let screenImages: Bool
         let queueOrder: UInt64?
     }
 
@@ -62,6 +62,9 @@ final class PasteboardMonitor {
         timer = nil
         workerTask?.cancel()
         workerTask = nil
+        for item in pendingQueue {
+            if let order = item.queueOrder { store.finishPendingCopy(order: order) }
+        }
         pendingQueue.removeAll()
         queuedBytes = 0
     }
@@ -115,7 +118,7 @@ final class PasteboardMonitor {
                 capturedAt: capturedAt,
                 clearGen: clearGen,
                 estimatedBytes: estimated,
-                recordToQueue: recordToQueue,
+                screenImages: store.screenImagesBeforeSaving,
                 queueOrder: queueOrder
             ))
         } else {
@@ -135,8 +138,10 @@ final class PasteboardMonitor {
         // Bound queued memory and item count by dropping oldest queued work when backlogged.
         while !pendingQueue.isEmpty && (pendingQueue.count >= Self.maxQueuedItems || queuedBytes + item.estimatedBytes > Self.maxQueuedBytes) {
             let dropped = pendingQueue.removeFirst()
+            if let order = dropped.queueOrder { store.finishPendingCopy(order: order) }
             queuedBytes = max(0, queuedBytes - dropped.estimatedBytes)
         }
+        if let order = item.queueOrder { store.beginPendingCopy(order: order) }
         pendingQueue.append(item)
         queuedBytes += item.estimatedBytes
         drainQueueIfNeeded()
@@ -148,6 +153,7 @@ final class PasteboardMonitor {
         queuedBytes = max(0, queuedBytes - item.estimatedBytes)
         let classifier = store.classifier
         let privacyFilter = store.privacyFilter
+        let screenImages = item.screenImages || store.screenImagesBeforeSaving
         let maxBytes = Self.maxImageFileBytes
 
         workerTask = Task.detached(priority: .userInitiated) { [weak self] in
@@ -159,9 +165,14 @@ final class PasteboardMonitor {
                 }
             }
             let allowed = !Task.isCancelled && privacyFilter.allows(resolvedSnapshot)
-            let clip = allowed ? classifier.classify(resolvedSnapshot) : nil
+            var clip = allowed ? classifier.classify(resolvedSnapshot) : nil
+            if screenImages, clip?.imageData != nil {
+                clip?.screenImage { OCRService.performOCR(imageData: $0, imageURL: nil) }
+                if clip?.screenedText == nil { clip = nil }
+            }
             await MainActor.run { [weak self] in
                 guard let self else { return }
+                if let order = item.queueOrder { self.store.finishPendingCopy(order: order) }
                 self.workerTask = nil
                 if !Task.isCancelled, let clip {
                     let isImage: Bool
@@ -169,13 +180,13 @@ final class PasteboardMonitor {
                     if self.store.clearGeneration == item.clearGen,
                        self.store.shouldCapture(changeCount: item.changeCount),
                        self.store.privacyFilter.allows(types: resolvedSnapshot.types, sourceBundleID: resolvedSnapshot.sourceBundleID),
-                       (!self.store.privacyFilter.ignoreDetectedSecrets || allowed),
+                       (!self.store.privacyFilter.ignoreDetectedSecrets || privacyFilter.ignoreDetectedSecrets || self.store.privacyFilter.allows(resolvedSnapshot)),
                        (!isImage || self.store.captureImages) {
                         self.store.ingest(
                             clip,
                             sourceBundleID: resolvedSnapshot.sourceBundleID,
                             capturedAt: item.capturedAt,
-                            enqueueInPasteQueue: item.recordToQueue,
+                            enqueueInPasteQueue: item.queueOrder != nil,
                             queueOrder: item.queueOrder
                         )
                     }

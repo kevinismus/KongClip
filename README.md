@@ -16,7 +16,7 @@ Requires **macOS 14 (Sonoma)** or newer. Universal binary for Apple Silicon and 
 
 ### Option 1: Download DMG (recommended, no Xcode required)
 
-1. Download `KongClip-1.0.0-universal.dmg` from [GitHub Releases](https://github.com/kevinismus/KongClip/releases/latest).
+1. Download `KongClip-1.1.0-universal.dmg` from [GitHub Releases](https://github.com/kevinismus/KongClip/releases/latest).
 2. Open the DMG and drag **KongClip** into **Applications**.
 3. Open **KongClip** from Applications.
 
@@ -57,12 +57,12 @@ To paste into your active app when you press `Enter`, grant **KongClip** permiss
 
 - **Cursor-near native popover (`320 x <=390 pt`).** Opens next to your active text caret (falling back to your mouse cursor) across Spaces and fullscreen apps using native `.popover` materials, source app icons, compact timestamps, Light and Dark Mode, and Reduce Transparency support.
 - **On-device Apple Vision OCR for screenshots.** Extracts text from copied screenshots off the main thread using Apple's local Vision framework. Search screenshots by the text inside them, or press `⌘O` to extract and paste recognized text straight out of any image.
-- **Ranked fuzzy search and filter pills.** Spotlight-style scoring across text, titles, URLs, app names, and OCR text. Switch tabs with `Tab` (`All`, `Pinned`, `Images`, `Links`, `Code`) or type inline filters (`type:image`, `type:url`, `type:code`, `type:color`, `type:file`, `is:pinned`).
-- **Universal Quick Preview (`Space` / `⌘Y`).** Automatic side preview for screenshots (with OCR text preview), plus press `Space` or `⌘Y` on any clip to inspect full multi-line text and code, URL metadata, copied file lists, or a color card showing HEX, RGB, HSL, and SwiftUI values.
+- **Ranked fuzzy search and filter pills.** Search text, titles, URLs, app names and recognised screenshot text. Results highlight the match in context. Use `app:Safari invoice` or `app:"Visual Studio Code" type:code` to narrow results by source. Switch tabs with `Tab` (`All`, `Pinned`, `Images`, `Links`, `Code`) or type inline filters (`type:image`, `type:url`, `type:code`, `type:color`, `type:file`, `is:pinned`).
+- **Universal Quick Preview (`Space` / `⌘Y`).** Hover over a clip to preview it without changing the keyboard selection. Move the pointer into the side pane to scroll long clips, file lists or recognised screenshot text. Move away from both to return to the previous preview. Press `Space` with an empty search or `⌘Y` to toggle preview for the selected clip. Long text, code and screenshot previews open around the search match.
 - **Transform on paste (`⌘T`).** Strip URL tracking parameters (`utm_*`, `fbclid`, `gclid`, X share params), pretty-print or minify JSON, unwrap multi-line text to a single line, trim trailing whitespace, convert case (`UPPER`, `lower`, `Title`, `camelCase`, `snake_case`), wrap in Markdown code fences or quotes, and convert colors between HEX, RGB, HSL, and SwiftUI.
-- **Sequential Paste Queue (`⌘E` / `⇧⌘V`).** Queue multiple items in FIFO order (or toggle **Record New Copies to Queue** in the menu bar) to paste a sequence of fields one after another.
-- **File copy and CSS color support.** Copy single or multiple files in Finder (`Enter` pastes files, `Shift+Enter` pastes POSIX paths, `⌘↩` reveals in Finder). Parses `#HEX`, `rgb(...)`, and `hsl(...)` color strings with inline swatches.
-- **Secret and privacy guard.** Automatically blocks AWS, GitHub, OpenAI, Anthropic, Stripe, Slack, Google, npm, PyPI, HuggingFace, database credential URLs, and PEM private keys (including inside OCR text), alongside concealed pasteboard markers and password managers. Timed pause (5 min / 15 min / indefinite) lives in the menu bar. See [SECURITY.md](SECURITY.md).
+- **Sequential Paste Queue (`⌘E` / `⇧⌘V`).** Turn on **Record New Copies to Queue** in the menu bar to paste fields in order, including repeats. The badge shows the first remaining position. Pressing `⌘E` on a queued clip removes all its occurrences. If a clipboard write fails, retry or remove the clip.
+- **File copy and CSS color support.** Copy single or multiple files in Finder (`Enter` pastes files, `Shift+Enter` pastes POSIX paths, `⌘↩` reveals in Finder). If any file is unavailable, KongClip leaves the clipboard unchanged. Plain-text paste still copies the paths. Parses `#HEX`, `rgb(...)`, and `hsl(...)` color strings with inline swatches.
+- **Secret and privacy guard.** Automatically blocks AWS, GitHub, OpenAI, Anthropic, Stripe, Slack, Google, npm, PyPI, HuggingFace, database credential URLs, and PEM private keys (including inside OCR text), alongside concealed pasteboard markers and password managers. By default, the original image is saved before OCR. Enable **Settings > Privacy > Scan images before saving** to skip new images with detected secrets or failed scans. OCR can miss secrets. Timed pause (5 min / 15 min / indefinite) lives in the menu bar. See [SECURITY.md](SECURITY.md).
 - **Lightweight and 100% local.** ~30 MB idle RAM, 5.4 MB universal bundle, zero telemetry, zero network requests, and zero third-party packages. Verify linked libraries with `otool -L /Applications/KongClip.app/Contents/MacOS/KongClip`.
 
 <p align="center">
@@ -116,7 +116,7 @@ defaults delete com.kevinismus.KongClip
 ## Build, test, and package
 
 ```bash
-# Run unit tests (97 tests across 12 suites)
+# Run unit tests
 swift test
 
 # Build a local release app bundle (dist/KongClip.app)

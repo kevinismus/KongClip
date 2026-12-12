@@ -24,7 +24,7 @@ cp "$BIN_DIR/KongClip" "$APP/Contents/MacOS/KongClip"
 swift "$ROOT/scripts/make-icon.swift" "$WORK/AppIcon.iconset"
 iconutil -c icns "$WORK/AppIcon.iconset" -o "$APP/Contents/Resources/AppIcon.icns"
 
-VERSION="${KONGCLIP_VERSION:-1.0.0}"
+VERSION="${KONGCLIP_VERSION:-1.1.0}"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

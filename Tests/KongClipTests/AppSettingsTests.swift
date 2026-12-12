@@ -19,6 +19,7 @@ struct AppSettingsTests {
         #expect(s.maxUnpinnedItems == 100)
         #expect(s.retentionDays == 7)
         #expect(s.captureImages)
+        #expect(!s.screenImagesBeforeSaving)
         #expect(s.ignoreConcealedTypes)
         #expect(s.ignoredBundleIDs == PasteboardPrivacyFilter.defaultBlockedBundleIDs.sorted())
         #expect(s.themeOverride == .system)
@@ -31,6 +32,7 @@ struct AppSettingsTests {
         settings.snapshot.popupPlacement = .screenCenter
         settings.snapshot.autoPaste = false
         settings.snapshot.defaultPastePlainText = true
+        settings.snapshot.screenImagesBeforeSaving = true
         settings.snapshot.maxUnpinnedItems = 500
         settings.snapshot.retentionDays = 0
         settings.snapshot.ignoredBundleIDs = ["com.example.app"]

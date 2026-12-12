@@ -43,6 +43,7 @@ public struct SettingsSnapshot: Codable, Equatable, Sendable {
     public var retentionDays = 7
     public var captureImages = true
     public var ocrImages = true
+    public var screenImagesBeforeSaving = false
     public var ignoreConcealedTypes = true
     public var ignoreDetectedSecrets = true
     public var ignoredBundleIDs: [String] = SettingsSnapshot.defaultIgnoredBundleIDs
@@ -52,7 +53,7 @@ public struct SettingsSnapshot: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case shortcut, popupPlacement, autoPaste, defaultPastePlainText, showImagePreviewPopover
-        case maxUnpinnedItems, retentionDays, captureImages, ocrImages, ignoreConcealedTypes, ignoreDetectedSecrets, ignoredBundleIDs, themeOverride
+        case maxUnpinnedItems, retentionDays, captureImages, ocrImages, screenImagesBeforeSaving, ignoreConcealedTypes, ignoreDetectedSecrets, ignoredBundleIDs, themeOverride
     }
 
     /// Decodes each field independently so a missing or unreadable field falls back to its default
@@ -72,6 +73,7 @@ public struct SettingsSnapshot: Codable, Equatable, Sendable {
         retentionDays = value(.retentionDays, defaults.retentionDays)
         captureImages = value(.captureImages, defaults.captureImages)
         ocrImages = value(.ocrImages, defaults.ocrImages)
+        screenImagesBeforeSaving = value(.screenImagesBeforeSaving, defaults.screenImagesBeforeSaving)
         ignoreConcealedTypes = value(.ignoreConcealedTypes, defaults.ignoreConcealedTypes)
         ignoreDetectedSecrets = value(.ignoreDetectedSecrets, defaults.ignoreDetectedSecrets)
         ignoredBundleIDs = value(.ignoredBundleIDs, defaults.ignoredBundleIDs)

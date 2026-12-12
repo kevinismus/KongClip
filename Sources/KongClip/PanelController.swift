@@ -9,6 +9,7 @@ import SwiftUI
 final class PanelController {
     private struct PreviewKey: Equatable {
         let itemID: UUID
+        let query: String
         let isQuickLookForced: Bool
         let filename: String?
         let ocrText: String?
@@ -29,6 +30,15 @@ final class PanelController {
     private var isClosing = false
     private var isQuickLookOpen = false
     private var isPresentingMenu = false
+    private var pointerRowID: UUID?
+    private var hoveredID: UUID?
+    private var hoverTask: Task<Void, Never>?
+    private var previewItem: ClipItem? {
+        if let hoveredID, let hovered = store.visibleItems.first(where: { $0.id == hoveredID }) {
+            return hovered
+        }
+        return store.selectedItem
+    }
     private var lastPreviewKey: PreviewKey?
     private var previewLoadTask: Task<Void, Never>?
     private var onDemandOCRTask: Task<Void, Never>?
@@ -57,6 +67,31 @@ final class PanelController {
         hostingView.sizingOptions = []
         panel.contentView = hostingView
 
+        model.onRowHover = { [weak self] id, entered in
+            guard let self, self.isVisible else { return }
+            if entered {
+                self.pointerRowID = id
+                self.hoverTask?.cancel()
+                if self.hoveredID == nil {
+                    self.hoveredID = id
+                    self.syncPreview()
+                } else if self.hoveredID != id {
+                    // Crossing a neighbouring row on the way to the pane shouldn't switch clips.
+                    self.hoverTask = Task { [weak self] in
+                        do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+                        guard let self, self.pointerRowID == id else { return }
+                        self.hoveredID = id
+                        self.syncPreview()
+                    }
+                }
+            } else if self.pointerRowID == id {
+                self.pointerRowID = nil
+                self.scheduleHoverExit()
+            }
+        }
+        imagePreviewPanel.onPointerExit = { [weak self] in
+            self?.scheduleHoverExit()
+        }
         model.onPaste = { [weak self] item, plain in self?.paste(item, plainTextOnly: plain) }
         model.onTransformPaste = { [weak self] item, transform in self?.pasteTransformed(item, transform: transform) }
         model.onOpenExternal = { [weak self] item in self?.openExternal(item) }
@@ -82,10 +117,12 @@ final class PanelController {
         }
         .store(in: &cancellables)
 
-        Publishers.Merge(
+        Publishers.MergeMany([
+            store.$searchQuery.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+            store.$activeFilter.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
             store.$selectedID.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
             store.$items.map { _ in () }.eraseToAnyPublisher()
-        )
+        ])
         .receive(on: RunLoop.main)
         .sink { [weak self] _ in
             self?.syncPreview()
@@ -149,6 +186,9 @@ final class PanelController {
         guard case let .visible(previousApp) = state else { return }
         isClosing = true
         state = .hidden
+        hoverTask?.cancel()
+        pointerRowID = nil
+        hoveredID = nil
         isQuickLookOpen = false
         previewLoadTask?.cancel()
         previewLoadTask = nil
@@ -163,43 +203,56 @@ final class PanelController {
     }
 
     func pasteNextFromQueue() {
-        guard let nextItem = store.dequeueNextForPaste() else {
+        if store.isWaitingForEarlierCopy {
+            if !isVisible { show() }
+            model.showToast(PanelViewModel.Toast(message: "Earlier copy still processing. Try again shortly.", showsUndo: false), duration: .seconds(2))
+            return
+        }
+        guard !store.pasteQueue.isEmpty else {
             model.showToast(PanelViewModel.Toast(message: "Paste queue is empty", showsUndo: false), duration: .seconds(2))
             return
         }
-        if isVisible {
-            paste(nextItem, plainTextOnly: settings.snapshot.defaultPastePlainText)
-        } else {
-            let frontmost = NSWorkspace.shared.frontmostApplication
-            let targetApp = frontmost?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : frontmost
-            guard let expectedChangeCount = PastePerformer(store: store).write(nextItem, plainTextOnly: settings.snapshot.defaultPastePlainText) else {
-                return
-            }
-            if settings.snapshot.autoPaste {
-                PastePerformer.activateAndPaste(into: targetApp, expectedChangeCount: expectedChangeCount)
-            }
+        store.pasteNext { item in
+            paste(item, plainTextOnly: settings.snapshot.defaultPastePlainText, fromQueue: true)
         }
     }
 
-    private func paste(_ item: ClipItem, plainTextOnly: Bool) {
-        guard case let .visible(previousApp) = state else { return }
-        guard let expectedChangeCount = PastePerformer(store: store).write(item, plainTextOnly: plainTextOnly) else {
-            if case .image = item.kind, !plainTextOnly {
-                model.showToast(
-                    PanelViewModel.Toast(message: "Image file is no longer available", showsUndo: false),
-                    duration: .seconds(2)
-                )
-                return
+    @discardableResult
+    private func paste(_ item: ClipItem, plainTextOnly: Bool, fromQueue: Bool = false) -> Bool {
+        let target: NSRunningApplication?
+        switch state {
+        case .visible(let previousApp):
+            target = previousApp
+        case .hidden:
+            guard fromQueue else { return false }
+            let frontmost = NSWorkspace.shared.frontmostApplication
+            target = frontmost?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : frontmost
+        }
+        guard let change = PastePerformer(store: store).write(item, plainTextOnly: plainTextOnly) else {
+            let message: String
+            switch item.kind {
+            case .files where !plainTextOnly: message = "Couldn’t copy all files. Check their locations."
+            case .image where !plainTextOnly: message = "Couldn’t copy the image."
+            default: message = "Couldn’t copy this item. Try again."
             }
-            hide(restoreFocus: true)
-            return
+            if fromQueue {
+                if !isVisible { show() }
+                if !store.visibleItems.contains(where: { $0.id == item.id }) {
+                    store.searchQuery = ""
+                    store.activeFilter = .all
+                }
+                store.selectedID = item.id
+            }
+            let feedback = fromQueue ? "Copy failed. Retry or press ⌘E to remove." : message
+            model.showToast(PanelViewModel.Toast(message: feedback, showsUndo: false), duration: .seconds(3))
+            return false
         }
-        guard settings.snapshot.autoPaste else {
-            hide(restoreFocus: true)
-            return
+        let autoPaste = settings.snapshot.autoPaste
+        hide(restoreFocus: !autoPaste)
+        if autoPaste {
+            PastePerformer.activateAndPaste(into: target, expectedChangeCount: change)
         }
-        hide(restoreFocus: false)
-        PastePerformer.activateAndPaste(into: previousApp, expectedChangeCount: expectedChangeCount)
+        return true
     }
 
     private func pasteTransformed(_ item: ClipItem, transform: ClipTransform) {
@@ -306,9 +359,9 @@ final class PanelController {
 
     private func cycleFilter(reverse: Bool) {
         let all = ClipFilter.allCases
-        guard let idx = all.firstIndex(of: store.activeFilter) else { return }
+        guard let idx = all.firstIndex(of: store.effectiveFilter) else { return }
         let nextIdx = reverse ? (idx - 1 + all.count) % all.count : (idx + 1) % all.count
-        store.activeFilter = all[nextIdx]
+        store.selectFilter(all[nextIdx])
     }
 
     /// Applies the "paste plain text by default" preference: Shift always picks the other format.
@@ -317,6 +370,12 @@ final class PanelController {
     }
 
     private func handleKey(_ event: NSEvent) -> Bool {
+        if hoveredID != nil {
+            hoverTask?.cancel()
+            pointerRowID = nil
+            hoveredID = nil
+            syncPreview()
+        }
         let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
         if settings.snapshot.shortcut.matches(event) {
             hide(restoreFocus: true)
@@ -407,14 +466,37 @@ final class PanelController {
         syncPreview()
     }
 
+    private func scheduleHoverExit() {
+        guard hoveredID != nil, pointerRowID == nil else { return }
+        hoverTask?.cancel()
+        hoverTask = Task { [weak self] in
+            // A row exit arrives before the pointer enters the separate preview window.
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .milliseconds(220)) } catch { return }
+                guard let self, self.isVisible, self.hoveredID != nil else { return }
+                if self.imagePreviewPanel.isVisible {
+                    let pointer = NSEvent.mouseLocation
+                    let preview = self.imagePreviewPanel.frame
+                    if preview.contains(pointer) { return }
+                    if PanelGeometry.previewGap(panel: self.panel.frame, preview: preview).contains(pointer) { continue }
+                }
+                self.hoveredID = nil
+                self.syncPreview()
+                return
+            }
+        }
+    }
+
     private func syncPreview() {
         guard isVisible,
-              let item = store.selectedItem,
+              let item = previewItem,
               let visibleFrame = (panel.screen ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame else {
             hidePreviewPanel()
             return
         }
 
+        let query = ClipSearchEngine.parseQuery(store.searchQuery).textQuery
+        let showOnHover = hoveredID == item.id
         if case let .image(filename, width, height, _, format) = item.kind {
             guard settings.snapshot.showImagePreviewPopover || isQuickLookOpen else {
                 hidePreviewPanel()
@@ -423,6 +505,7 @@ final class PanelController {
             let cachedFull = model.cachedPreviewImage(for: item)
             let key = PreviewKey(
                 itemID: item.id,
+                query: query,
                 isQuickLookForced: isQuickLookOpen,
                 filename: filename,
                 ocrText: item.ocrText,
@@ -440,6 +523,7 @@ final class PanelController {
                 title: item.displayTitle,
                 metadata: "\(width) × \(height) · \(format.uppercased())",
                 ocrText: item.ocrText,
+                query: query,
                 imagePixelSize: CGSize(width: width, height: height),
                 beside: panel.frame,
                 in: visibleFrame
@@ -454,7 +538,7 @@ final class PanelController {
                     let loaded = await self.model.loadPreviewImage(for: item)
                     guard !Task.isCancelled,
                           self.isVisible,
-                          self.store.selectedID == expectedID,
+                          self.previewItem?.id == expectedID,
                           loaded != nil else { return }
                     self.syncPreview()
                 }
@@ -462,8 +546,7 @@ final class PanelController {
             return
         }
 
-        // Non-image items show Quick Preview when toggled via Space or ⌘Y.
-        guard isQuickLookOpen else {
+        guard isQuickLookOpen || showOnHover else {
             hidePreviewPanel()
             return
         }
@@ -471,6 +554,7 @@ final class PanelController {
         previewLoadTask = nil
         let key = PreviewKey(
             itemID: item.id,
+            query: query,
             isQuickLookForced: true,
             filename: nil,
             ocrText: nil,
@@ -486,6 +570,7 @@ final class PanelController {
             sourceAppName: model.sourceAppName(for: item.sourceBundleID),
             sourceAppIcon: model.sourceAppIcon(for: item.sourceBundleID),
             timeLabel: model.timeLabel(for: item),
+            query: query,
             beside: panel.frame,
             in: visibleFrame
         )

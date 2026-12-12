@@ -6,6 +6,22 @@ public final class ClipStore: ObservableObject {
     @Published public private(set) var items: [ClipItem] = [] {
         didSet { invalidateFilterCache() }
     }
+    public var sourceAppName: (String) -> String? = { _ in nil } {
+        didSet { invalidateFilterCache() }
+    }
+    public var effectiveFilter: ClipFilter {
+        ClipSearchEngine.parseQuery(searchQuery).filterOverride ?? activeFilter
+    }
+
+    public func selectFilter(_ filter: ClipFilter) {
+        if ClipSearchEngine.parseQuery(searchQuery).filterOverride != nil {
+            searchQuery = ClipSearchEngine.queryTokens(searchQuery)
+                .filter { ClipSearchEngine.parseQuery($0).filterOverride == nil }
+                .joined(separator: " ")
+        }
+        activeFilter = filter
+    }
+
     @Published public var searchQuery: String = "" {
         didSet {
             if searchQuery != oldValue {
@@ -25,10 +41,16 @@ public final class ClipStore: ObservableObject {
     @Published public var selectedID: UUID?
     @Published public private(set) var undoSnapshot: [ClipItem]?
     @Published public var isCapturePaused = false
-    @Published public private(set) var pasteQueue: [UUID] = []
+    public struct QueueEntry: Equatable {
+        public let clipID: UUID
+        let order: UInt64
+    }
+
+    @Published public private(set) var pasteQueue: [QueueEntry] = []
     @Published public var isQueueCaptureEnabled = false
     public var onImageIngested: ((ClipItem, Data?) -> Void)?
-    private var pasteQueueOrder: [UUID: UInt64] = [:]
+    private var clearedThroughOrder: UInt64 = 0
+    private var pendingQueueOrders: Set<UInt64> = []
     private var nextQueueSequence: UInt64 = 0
     public private(set) var ignoredChangeCount: Int?
     public private(set) var clearGeneration: Int = 0
@@ -42,6 +64,7 @@ public final class ClipStore: ObservableObject {
     public private(set) var retentionDays: Int
     public private(set) var captureImages = true
     public private(set) var ocrImages = true
+    public private(set) var screenImagesBeforeSaving = false
     public let persistence: HistoryPersistence?
     public var privacyFilter: PasteboardPrivacyFilter
     public let classifier: ClipClassifier
@@ -154,6 +177,7 @@ public final class ClipStore: ObservableObject {
 
     public func replaceItems(_ newItems: [ClipItem]) {
         items = newItems
+        cleanPasteQueue()
         sortItems()
         resetSelection()
     }
@@ -171,8 +195,22 @@ public final class ClipStore: ObservableObject {
         guard shouldCapture(changeCount: changeCount),
               privacyFilter.allows(snapshot),
               let clip = classifier.classify(snapshot) else { return false }
+        if case .image = clip.kind, screenImagesBeforeSaving { return false }
         ingest(clip, sourceBundleID: snapshot.sourceBundleID)
         return true
+    }
+
+    public func beginPendingCopy(order: UInt64) {
+        pendingQueueOrders.insert(order)
+    }
+
+    public func finishPendingCopy(order: UInt64) {
+        pendingQueueOrders.remove(order)
+    }
+
+    public var isWaitingForEarlierCopy: Bool {
+        guard let first = pendingQueueOrders.min() else { return false }
+        return first < (pasteQueue.first?.order ?? .max)
     }
 
     public func nextQueueOrder() -> UInt64 {
@@ -187,6 +225,7 @@ public final class ClipStore: ObservableObject {
         enqueueInPasteQueue: Bool? = nil,
         queueOrder: UInt64? = nil
     ) {
+        if case .image = clip.kind, screenImagesBeforeSaving, clip.screenedText == nil { return }
         let timestamp = capturedAt ?? now()
         if let data = clip.imageData, case let .image(filename, _, _, _, _) = clip.kind {
             if persistSynchronously {
@@ -225,15 +264,18 @@ public final class ClipStore: ObservableObject {
             items.append(newItem)
             ingestedID = newItem.id
         }
+        if ocrImages, let text = clip.screenedText, !text.isEmpty,
+           let index = items.firstIndex(where: { $0.id == ingestedID }) {
+            items[index].ocrText = text
+        }
         if enqueueInPasteQueue ?? isQueueCaptureEnabled {
             enqueueForPaste(id: ingestedID, order: queueOrder)
         }
         sortItems()
         let removedImages = prune()
-        cleanPasteQueue()
         persist(sweepOrphans: removedImages)
         ensureSelectionVisible()
-        if ocrImages,
+        if ocrImages, clip.screenedText == nil,
            let ingestedItem = items.first(where: { $0.id == ingestedID }),
            case .image = ingestedItem.kind,
            !ingestedItem.hasOCRText {
@@ -256,27 +298,22 @@ public final class ClipStore: ObservableObject {
         return true
     }
 
-    public func enqueueForPaste(id: UUID, order: UInt64? = nil) {
-        guard items.contains(where: { $0.id == id }) else { return }
-        let assignedOrder = order ?? nextQueueOrder()
-        if let existingIdx = pasteQueue.firstIndex(of: id) {
-            pasteQueue.remove(at: existingIdx)
-        }
-        pasteQueueOrder[id] = assignedOrder
-        if let insertIdx = pasteQueue.firstIndex(where: { (pasteQueueOrder[$0] ?? .max) > assignedOrder }) {
-            pasteQueue.insert(id, at: insertIdx)
-        } else {
-            pasteQueue.append(id)
-        }
+    private func enqueueForPaste(id: UUID, order: UInt64? = nil) {
+        let order = order ?? nextQueueOrder()
+        // Classification can finish after a reset, even during a new recording.
+        guard order > clearedThroughOrder else { return }
+        let entry = QueueEntry(clipID: id, order: order)
+        let index = pasteQueue.lastIndex { $0.order < order }.map { $0 + 1 } ?? 0
+        pasteQueue.insert(entry, at: index)
     }
 
-    public func removeFromPasteQueue(id: UUID) {
-        pasteQueue.removeAll { $0 == id }
-        pasteQueueOrder.removeValue(forKey: id)
+    private func removeFromPasteQueue(id: UUID) {
+        pasteQueue.removeAll { $0.clipID == id }
     }
 
     public func toggleInPasteQueue(id: UUID) {
-        if pasteQueue.contains(id) {
+        guard items.contains(where: { $0.id == id }) else { return }
+        if pasteQueuePosition(of: id) != nil {
             removeFromPasteQueue(id: id)
         } else {
             enqueueForPaste(id: id)
@@ -284,31 +321,29 @@ public final class ClipStore: ObservableObject {
     }
 
     public func pasteQueuePosition(of id: UUID) -> Int? {
-        pasteQueue.firstIndex(of: id).map { $0 + 1 }
+        pasteQueue.firstIndex { $0.clipID == id }.map { $0 + 1 }
     }
 
-    public func dequeueNextForPaste() -> ClipItem? {
-        while !pasteQueue.isEmpty {
-            let nextID = pasteQueue.removeFirst()
-            pasteQueueOrder.removeValue(forKey: nextID)
-            if let item = items.first(where: { $0.id == nextID }) {
-                return item
-            }
-        }
-        return nil
+    @discardableResult
+    public func pasteNext(using write: (ClipItem) -> Bool) -> Bool {
+        guard !isWaitingForEarlierCopy, let entry = pasteQueue.first,
+              let item = items.first(where: { $0.id == entry.clipID }),
+              write(item) else { return false }
+        if pasteQueue.first == entry { pasteQueue.removeFirst() }
+        return true
     }
 
     public func clearPasteQueue() {
+        clearedThroughOrder = nextQueueSequence
+        pendingQueueOrders.removeAll()
         pasteQueue.removeAll()
-        pasteQueueOrder.removeAll()
         isQueueCaptureEnabled = false
     }
 
     private func cleanPasteQueue() {
         guard !pasteQueue.isEmpty else { return }
         let liveIDs = Set(items.map(\.id))
-        pasteQueue.removeAll { !liveIDs.contains($0) }
-        pasteQueueOrder = pasteQueueOrder.filter { liveIDs.contains($0.key) }
+        pasteQueue.removeAll { !liveIDs.contains($0.clipID) }
     }
 
     public func markUsed(id: UUID) {
@@ -385,6 +420,7 @@ public final class ClipStore: ObservableObject {
         privacyFilter = snapshot.privacyFilter
         captureImages = snapshot.captureImages
         ocrImages = snapshot.ocrImages
+        screenImagesBeforeSaving = snapshot.screenImagesBeforeSaving
         maxUnpinnedItems = snapshot.maxUnpinnedItems
         retentionDays = snapshot.retentionDays
         pruneExpired()
@@ -410,8 +446,7 @@ public final class ClipStore: ObservableObject {
         }
         clearGeneration &+= 1
         undoSnapshot = nil
-        pasteQueue.removeAll()
-        isQueueCaptureEnabled = false
+        clearPasteQueue()
         pendingImageData.removeAll()
         items = []
         resetSelection()
@@ -477,7 +512,8 @@ public final class ClipStore: ObservableObject {
         let ranked = ClipSearchEngine.filterAndRank(
             items: items,
             query: searchQuery,
-            activeFilter: activeFilter
+            activeFilter: activeFilter,
+            appName: sourceAppName
         )
         cachedFilteredPinned = ranked.pinned
         cachedFilteredRecent = ranked.recent
@@ -518,6 +554,7 @@ public final class ClipStore: ObservableObject {
             keptUnpinned += 1
             return true
         }
+        cleanPasteQueue()
         return removedImages
     }
 
