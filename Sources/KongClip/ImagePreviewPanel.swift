@@ -2,11 +2,52 @@ import AppKit
 import KongClipCore
 import SwiftUI
 
+/// Use TextKit for full-length clips so scrolling doesn't require laying out one giant SwiftUI Text.
+private struct ScrollablePreviewText: NSViewRepresentable {
+    let text: String
+    let query: String
+    let font: NSFont
+    var inset: CGFloat = 12
+    var color: NSColor = .labelColor
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = NSTextView.scrollableTextView()
+        scroll.drawsBackground = false
+        scroll.hasHorizontalScroller = false
+        scroll.autohidesScrollers = true
+        guard let view = scroll.documentView as? NSTextView else { return scroll }
+        view.isEditable = false
+        view.isSelectable = false
+        view.drawsBackground = false
+        view.textContainerInset = NSSize(width: inset, height: inset)
+        view.textContainer?.lineFragmentPadding = 0
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        guard let view = scroll.documentView as? NSTextView else { return }
+        let content = NSMutableAttributedString(string: text, attributes: [
+            .font: font, .foregroundColor: color
+        ])
+        let matches = SearchExcerpt.ranges(in: text, query: query).map { NSRange($0, in: text) }
+        for range in matches {
+            content.addAttributes([.backgroundColor: NSColor.systemYellow, .foregroundColor: NSColor.black], range: range)
+        }
+        guard view.textStorage?.isEqual(to: content) != true else { return }
+        view.textStorage?.setAttributedString(content)
+        let target = matches.first ?? NSRange(location: 0, length: 0)
+        DispatchQueue.main.async { [weak view] in
+            view?.scrollRangeToVisible(target)
+        }
+    }
+}
+
 struct ImagePreviewContentView: View {
     let image: NSImage?
     let title: String
     let metadata: String
     var ocrText: String? = nil
+    var query = ""
 
     var body: some View {
         VStack(spacing: 0) {
@@ -41,11 +82,8 @@ struct ImagePreviewContentView: View {
                             .font(.system(size: 9.5, design: .monospaced))
                             .foregroundStyle(Palette.inkFaint)
                     }
-                    Text(ocr)
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(Palette.ink)
-                        .lineLimit(2)
-                        .truncationMode(.tail)
+                    ScrollablePreviewText(text: ocr, query: query, font: .systemFont(ofSize: 10.5), inset: 0)
+                        .frame(height: 40)
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
@@ -54,7 +92,7 @@ struct ImagePreviewContentView: View {
             }
 
             HStack(spacing: 6) {
-                Text(title)
+                highlightedText(title, query: query)
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(Palette.ink)
                     .lineLimit(1)
@@ -84,6 +122,7 @@ struct QuickPreviewContentView: View {
     let sourceAppName: String?
     let sourceAppIcon: NSImage?
     let timeLabel: String
+    var query = ""
 
     var body: some View {
         VStack(spacing: 0) {
@@ -134,7 +173,8 @@ struct QuickPreviewContentView: View {
             case let .url(urlString, title):
                 urlPreview(urlString: urlString, title: title)
             case let .files(paths):
-                filesPreview(paths)
+                ScrollView { filesPreview(paths) }
+                    .id(item.id)
             case let .code(snippet):
                 textPreview(snippet, monospaced: true)
             case let .text(plain, _, _):
@@ -193,15 +233,12 @@ struct QuickPreviewContentView: View {
                     .lineLimit(1)
             }
             if let title, !title.isEmpty {
-                Text(title)
+                highlightedText(title, query: query)
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(Palette.ink)
                     .lineLimit(3)
             }
-            Text(urlString)
-                .font(.system(size: 11, design: .monospaced))
-                .foregroundStyle(Palette.link)
-                .fixedSize(horizontal: false, vertical: true)
+            ScrollablePreviewText(text: urlString, query: query, font: .monospacedSystemFont(ofSize: 11, weight: .regular), inset: 0, color: .linkColor)
             Spacer(minLength: 0)
             HStack(spacing: 8) {
                 Text("⌘↩ Open in browser")
@@ -218,18 +255,21 @@ struct QuickPreviewContentView: View {
     }
 
     private func filesPreview(_ paths: [String]) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ForEach(Array(paths.prefix(10).enumerated()), id: \.offset) { _, path in
+        let firstMatch = query.isEmpty ? nil : paths.firstIndex { $0.localizedCaseInsensitiveContains(query) }
+        let start = firstMatch ?? 0
+        let ordered = paths[start...] + paths[..<start]
+        return VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(ordered.enumerated()), id: \.offset) { _, path in
                 HStack(spacing: 6) {
                     Image(systemName: "doc")
                         .font(.system(size: 11))
                         .foregroundStyle(Palette.inkSecondary)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text((path as NSString).lastPathComponent)
+                        highlightedText((path as NSString).lastPathComponent, query: query)
                             .font(.system(size: 11.5, weight: .medium))
                             .foregroundStyle(Palette.ink)
                             .lineLimit(1)
-                        Text((path as NSString).abbreviatingWithTildeInPath)
+                        highlightedText((path as NSString).abbreviatingWithTildeInPath, query: query)
                             .font(.system(size: 10, design: .monospaced))
                             .foregroundStyle(Palette.inkSecondary)
                             .lineLimit(1)
@@ -237,31 +277,20 @@ struct QuickPreviewContentView: View {
                     }
                 }
             }
-            if paths.count > 10 {
-                Text("+\(paths.count - 10) more files")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(Palette.inkSecondary)
-            }
-            Spacer(minLength: 0)
         }
         .padding(12)
     }
 
     private func textPreview(_ text: String, monospaced: Bool) -> some View {
-        let preview = text.count > 4_000 ? String(text.prefix(4_000)) + "\n…" : text
-        return ScrollView(.vertical) {
-            Text(preview)
-                .font(monospaced ? .system(size: 11, design: .monospaced) : .system(size: 12))
-                .foregroundStyle(Palette.ink)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .textSelection(.disabled)
-                .padding(12)
-        }
+        ScrollablePreviewText(text: text, query: query, font: monospaced
+            ? .monospacedSystemFont(ofSize: 11, weight: .regular)
+            : .systemFont(ofSize: 12))
     }
 }
 
 @MainActor
 final class ImagePreviewPanel: NSPanel {
+    var onPointerExit: (() -> Void)?
     private let hostingView = NSHostingView(rootView: AnyView(EmptyView()))
 
     init() {
@@ -278,10 +307,17 @@ final class ImagePreviewPanel: NSPanel {
         hasShadow = true
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
-        ignoresMouseEvents = true
         animationBehavior = .utilityWindow
         hostingView.sizingOptions = []
         contentView = hostingView
+        hostingView.addTrackingArea(NSTrackingArea(
+            rect: .zero, options: [.activeAlways, .mouseEnteredAndExited, .inVisibleRect],
+            owner: self, userInfo: nil
+        ))
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        onPointerExit?()
     }
 
     override var canBecomeKey: Bool { false }
@@ -292,11 +328,12 @@ final class ImagePreviewPanel: NSPanel {
         title: String,
         metadata: String,
         ocrText: String? = nil,
+        query: String,
         imagePixelSize: CGSize,
         beside panelFrame: CGRect,
         in visibleFrame: CGRect
     ) {
-        let extraCaption: CGFloat = (ocrText?.isEmpty == false) ? 74 : 26
+        let extraCaption: CGFloat = (ocrText?.isEmpty == false) ? 82 : 26
         guard let frame = PanelGeometry.sidePreviewFrame(
             panelFrame: panelFrame,
             imagePixelSize: imagePixelSize,
@@ -307,7 +344,7 @@ final class ImagePreviewPanel: NSPanel {
             return
         }
         hostingView.rootView = AnyView(
-            ImagePreviewContentView(image: image, title: title, metadata: metadata, ocrText: ocrText)
+            ImagePreviewContentView(image: image, title: title, metadata: metadata, ocrText: ocrText, query: query)
         )
         setFrame(frame, display: true)
         orderFront(nil)
@@ -319,6 +356,7 @@ final class ImagePreviewPanel: NSPanel {
         sourceAppName: String?,
         sourceAppIcon: NSImage?,
         timeLabel: String,
+        query: String,
         beside panelFrame: CGRect,
         in visibleFrame: CGRect
     ) {
@@ -337,7 +375,8 @@ final class ImagePreviewPanel: NSPanel {
                 item: item,
                 sourceAppName: sourceAppName,
                 sourceAppIcon: sourceAppIcon,
-                timeLabel: timeLabel
+                timeLabel: timeLabel,
+                query: query
             )
         )
         setFrame(frame, display: true)

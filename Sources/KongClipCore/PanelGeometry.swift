@@ -98,6 +98,15 @@ public enum PanelGeometry {
         return CGRect(x: x, y: y, width: width, height: height)
     }
 
+    /// Include the row padding so the pointer may pause on either edge of the gap.
+    public static func previewGap(panel: CGRect, preview: CGRect) -> CGRect {
+        let left = panel.midX < preview.midX ? panel : preview
+        let right = panel.midX < preview.midX ? preview : panel
+        let span = panel.union(preview)
+        return CGRect(x: left.maxX, y: span.minY, width: max(0, right.minX - left.maxX), height: span.height)
+            .insetBy(dx: -10, dy: 0)
+    }
+
     public static func sideTextPreviewFrame(
         panelFrame: CGRect,
         visibleFrame: CGRect,

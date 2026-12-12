@@ -44,8 +44,20 @@ struct RowActionButton: View {
     }
 }
 
+func highlightedText(_ text: String, query: String) -> Text {
+    guard !query.isEmpty else { return Text(verbatim: text) }
+    var result = AttributedString(text)
+    for range in SearchExcerpt.ranges(in: text, query: query) {
+        guard let match = Range(range, in: result) else { continue }
+        result[match].backgroundColor = Color(red: 1, green: 0.86, blue: 0.38)
+        result[match].foregroundColor = Color.black
+    }
+    return Text(result)
+}
+
 struct ClipRowView: View {
     let item: ClipItem
+    let query: String
     let isSelected: Bool
     var pastePlainByDefault = false
     let sourceAppIcon: NSImage?
@@ -53,6 +65,7 @@ struct ClipRowView: View {
     let queuePosition: Int?
     let cachedThumbnail: NSImage?
     let loadThumbnail: () async -> NSImage?
+    let onRowHover: (Bool) -> Void
     let onActivate: (Bool) -> Void
     let onTransform: (ClipTransform) -> Void
     let onOpenExternal: () -> Void
@@ -78,7 +91,11 @@ struct ClipRowView: View {
         .frame(height: PanelMetrics.rowHeight(tag))
         .background(RoundedRectangle(cornerRadius: PanelMetrics.rowRadius, style: .continuous).fill(rowBackground))
         .contentShape(RoundedRectangle(cornerRadius: PanelMetrics.rowRadius, style: .continuous))
-        .onHover { isHovered = $0 }
+        .onHover {
+            isHovered = $0
+            onRowHover($0)
+        }
+        .onDisappear { onRowHover(false) }
         .onTapGesture {
             onActivate(NSEvent.modifierFlags.contains(.shift) != pastePlainByDefault)
         }
@@ -267,6 +284,18 @@ struct ClipRowView: View {
                 .padding(5)
             }
         }
+        .overlay(alignment: .leading) {
+            if let ocr = item.ocrText, !query.isEmpty, !SearchExcerpt.ranges(in: ocr, query: query).isEmpty {
+                highlightedText(rowExcerpt(ocr), query: query)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(RoundedRectangle(cornerRadius: 5).fill(.black.opacity(0.76)))
+                    .padding(.horizontal, 5)
+            }
+        }
         .overlay(alignment: .topTrailing) {
             if isHovered || isSelected || item.isPinned || queuePosition != nil {
                 HStack(spacing: 2) {
@@ -317,42 +346,42 @@ struct ClipRowView: View {
         return isHovered ? Palette.rowHover : Palette.row
     }
 
+    private func rowExcerpt(_ text: String) -> String {
+        SearchExcerpt.excerpt(text, query: query, before: 9, limit: 90)
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
     @ViewBuilder
     private var content: some View {
         switch item.kind {
-        case .text:
-            primaryText(item.displayTitle)
+        case let .text(plain, _, _):
+            primaryText(query.isEmpty ? item.displayTitle : rowExcerpt(plain))
         case let .url(urlString, _):
             VStack(alignment: .leading, spacing: 1) {
-                Text(urlString)
+                highlightedText(query.isEmpty ? urlString : rowExcerpt(urlString), query: query)
                     .font(.system(size: 12.5))
                     .foregroundStyle(isSelected ? Palette.selectedInk : Palette.link)
                     .lineLimit(1)
                     .truncationMode(.tail)
                 if let subtitle = item.subtitle, !subtitle.isEmpty {
-                    subText(subtitle)
+                    subText(query.isEmpty ? subtitle : rowExcerpt(subtitle))
                 }
             }
-        case .code:
-            codeText
+        case let .code(snippet):
+            highlightedText(query.isEmpty ? item.displayTitle : rowExcerpt(snippet), query: query)
+                .font(.system(size: 11.5, design: .monospaced))
+                .foregroundStyle(isSelected ? Palette.selectedInk : Palette.ink)
+                .lineLimit(1)
         case .files:
             VStack(alignment: .leading, spacing: 1) {
-                primaryText(item.displayTitle)
+                primaryText(query.isEmpty ? item.displayTitle : rowExcerpt(item.plainText))
                 if let subtitle = item.subtitle, !subtitle.isEmpty {
-                    subText(subtitle)
+                    subText(query.isEmpty ? subtitle : rowExcerpt(subtitle))
                 }
             }
         case .image:
             EmptyView()
         }
-    }
-
-    private var codeText: some View {
-        Text(item.displayTitle)
-            .font(.system(size: 11.5, design: .monospaced))
-            .foregroundStyle(isSelected ? Palette.selectedInk : Palette.ink)
-            .lineLimit(1)
-            .truncationMode(.tail)
     }
 
     private func swatchDot(_ swatch: ColorSwatch) -> some View {
@@ -364,7 +393,7 @@ struct ClipRowView: View {
     }
 
     private func primaryText(_ text: String) -> some View {
-        Text(text)
+        highlightedText(text, query: query)
             .font(.system(size: 12.5, weight: isSelected ? .medium : .regular))
             .foregroundStyle(isSelected ? Palette.selectedInk : Palette.ink)
             .lineLimit(1)
@@ -372,7 +401,7 @@ struct ClipRowView: View {
     }
 
     private func subText(_ text: String) -> some View {
-        Text(text)
+        highlightedText(text, query: query)
             .font(.system(size: 10.5))
             .foregroundStyle(isSelected ? Palette.selectedInk.opacity(0.8) : Palette.inkSecondary)
             .lineLimit(1)

@@ -55,6 +55,87 @@ import Testing
         #expect(store.visibleItems.map(\.id) == [urlItem.id])
     }
 
+    @MainActor private func pasteText(_ store: ClipStore) -> String? {
+        var text: String?
+        store.pasteNext { item in
+            text = item.plainText
+            return true
+        }
+        return text
+    }
+
+    @Test @MainActor func failedWriteKeepsTheSameFieldForRetry() {
+        let store = ClipStore(persistence: nil)
+        store.isQueueCaptureEnabled = true
+        store.capture(textSnapshot("First"), changeCount: 1)
+        store.capture(textSnapshot("Second"), changeCount: 2)
+        let before = store.pasteQueue
+        let success = store.pasteNext { item in
+            #expect(item.plainText == "First")
+            return false
+        }
+        #expect(!success)
+        #expect(store.pasteQueue == before)
+        #expect(pasteText(store) == "First")
+        #expect(pasteText(store) == "Second")
+    }
+
+    @Test @MainActor func recordingKeepsRepeatedFieldsInOrder() {
+        let store = ClipStore(persistence: nil)
+        store.isQueueCaptureEnabled = true
+        let fields = ["Singapore", "Kevin", "Singapore"]
+        for (index, value) in fields.enumerated() {
+            store.capture(textSnapshot(value), changeCount: index + 1)
+        }
+        #expect(store.items.count == 2)
+        #expect(store.pasteQueue.count == 3)
+        for field in fields {
+            #expect(pasteText(store) == field)
+        }
+        #expect(store.pasteQueue.isEmpty)
+    }
+
+    @Test @MainActor func delayedImageCannotBeOvertakenByText() {
+        let store = ClipStore(persistence: nil)
+        store.isQueueCaptureEnabled = true
+        let order = store.nextQueueOrder()
+        store.beginPendingCopy(order: order)
+        store.capture(textSnapshot("Second"), changeCount: 2)
+        #expect(pasteText(store) == nil)
+        #expect(store.pasteQueue.count == 1)
+        store.finishPendingCopy(order: order)
+        #expect(pasteText(store) == "Second")
+    }
+
+    @Test @MainActor func resetRejectsLateQueueWorkWithoutLosingHistory() {
+        let store = ClipStore(persistence: nil)
+        store.isQueueCaptureEnabled = true
+        let order = store.nextQueueOrder()
+        store.clearPasteQueue()
+        store.isQueueCaptureEnabled = true
+        let clip = ClassifiedClip(kind: .code(snippet: "late"), contentHash: "late")
+        store.ingest(clip, sourceBundleID: nil, enqueueInPasteQueue: true, queueOrder: order)
+        #expect(store.items.count == 1)
+        #expect(store.pasteQueue.isEmpty)
+    }
+
+    @Test @MainActor func toggleRemovesAllOccurrencesAndExpiryCleansQueue() throws {
+        let clock = Clock()
+        let store = ClipStore(persistence: nil, retentionDays: 1, now: { clock.now })
+        store.isQueueCaptureEnabled = true
+        store.capture(textSnapshot("A"), changeCount: 1)
+        store.capture(textSnapshot("A"), changeCount: 2)
+        let id = try #require(store.items.first?.id)
+        #expect(store.pasteQueue.count == 2)
+        store.toggleInPasteQueue(id: id)
+        #expect(store.pasteQueue.isEmpty)
+        store.toggleInPasteQueue(id: id)
+        #expect(store.pasteQueuePosition(of: id) == 1)
+        clock.advance(86_401)
+        store.pruneExpired()
+        #expect(store.pasteQueue.isEmpty)
+    }
+
     @Test @MainActor func pasteQueueOperatesInFIFOOrderAndCleansDeletedItems() {
         let store = ClipStore(persistence: nil)
         store.isQueueCaptureEnabled = true
@@ -70,9 +151,9 @@ import Testing
         store.delete(id: second.id)
         #expect(store.pasteQueue.count == 2)
 
-        #expect(store.dequeueNextForPaste()?.plainText == "First")
-        #expect(store.dequeueNextForPaste()?.plainText == "Third")
-        #expect(store.dequeueNextForPaste() == nil)
+        #expect(pasteText(store) == "First")
+        #expect(pasteText(store) == "Third")
+        #expect(pasteText(store) == nil)
     }
 
     @Test func classifiesCopiedFilesAndDecodesLegacyClipItemWithoutOCR() throws {
@@ -131,7 +212,7 @@ import Testing
         let firstClip = ClassifiedClip(kind: .text(plain: "First", rtfData: nil, htmlData: nil), contentHash: "s1")
         queueStore.ingest(secondClip, sourceBundleID: nil, enqueueInPasteQueue: true, queueOrder: secondSeq)
         queueStore.ingest(firstClip, sourceBundleID: nil, enqueueInPasteQueue: true, queueOrder: firstSeq)
-        #expect(queueStore.dequeueNextForPaste()?.plainText == "First")
-        #expect(queueStore.dequeueNextForPaste()?.plainText == "Second")
+        #expect(pasteText(queueStore) == "First")
+        #expect(pasteText(queueStore) == "Second")
     }
 }

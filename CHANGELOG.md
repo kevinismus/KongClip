@@ -2,6 +2,19 @@
 
 All notable changes to KongClip are documented in this file.
 
+## [1.1.0] - 2026-12-12
+
+### What’s new
+
+- Hover over a clip and move into the side pane to scroll through text, code, file lists and recognised screenshot text. The keyboard selection stays in place.
+- Find clips by source with `app:Safari` or `app:"Visual Studio Code"`. Search results highlight matches and show surrounding text.
+- Turn on **Settings → Privacy → Scan images before saving** to skip new images when an on-device scan fails or detects a supported secret. This option is off by default. OCR can miss secrets.
+
+### Fixes
+
+- Paste Queue preserves repeated fields and copy order. If a clipboard write fails, the item stays queued for retry.
+- If a file is missing, KongClip leaves the clipboard unchanged. Plain-text paste still copies the paths.
+
 ## [1.0.0] - 2026-12-06
 
 ### Added

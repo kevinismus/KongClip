@@ -20,6 +20,7 @@ final class PanelViewModel: ObservableObject {
     @Published var pastePlainByDefault = false
     @Published var shortcutDisplay: String
 
+    var onRowHover: (UUID, Bool) -> Void = { _, _ in }
     var onPaste: (ClipItem, Bool) -> Void = { _, _ in }
     var onTransformPaste: (ClipItem, ClipTransform) -> Void = { _, _ in }
     var onOpenExternal: (ClipItem) -> Void = { _ in }
@@ -71,6 +72,7 @@ final class PanelViewModel: ObservableObject {
         } else {
             self.customPreviewProvider = nil
         }
+        store.sourceAppName = { [weak self] in self?.sourceAppName(for: $0) }
         self.cacheCancellable = store.$items.sink { [weak self] items in
             self?.evictRemovedThumbnails(keeping: Set(items.compactMap(\.imageFilename)))
         }
@@ -300,7 +302,7 @@ final class PanelViewModel: ObservableObject {
         } else {
             name = nil
         }
-        appNameCache[bundleID] = name
+        appNameCache[bundleID] = .some(name)
         return name
     }
 

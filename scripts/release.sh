@@ -20,7 +20,7 @@ for arg in "$@"; do
     esac
 done
 
-VERSION="${KONGCLIP_VERSION:-1.0.0}"
+VERSION="${KONGCLIP_VERSION:-1.1.0}"
 APP="$ROOT/dist/KongClip.app"
 ZIP="$ROOT/dist/KongClip-${VERSION}-universal.zip"
 DMG="$ROOT/dist/KongClip-${VERSION}-universal.dmg"

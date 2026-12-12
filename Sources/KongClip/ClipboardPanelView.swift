@@ -36,7 +36,7 @@ struct ClipboardPanelView: View {
                 .font(.system(size: 12, weight: .regular))
                 .foregroundStyle(Palette.inkSecondary)
                 .frame(width: 14, height: 14)
-            SearchField(text: $store.searchQuery, placeholder: "Search text, OCR, type:url…")
+            SearchField(text: $store.searchQuery, placeholder: "Search clips, app:Safari…")
                 .frame(height: 18)
             if !store.pasteQueue.isEmpty {
                 Button(action: model.pasteNextFromQueue) {
@@ -63,9 +63,9 @@ struct ClipboardPanelView: View {
     private var filterBar: some View {
         HStack(spacing: 4) {
             ForEach(ClipFilter.allCases) { filter in
-                let isSelected = store.activeFilter == filter
+                let isSelected = store.effectiveFilter == filter
                 Button {
-                    store.activeFilter = filter
+                    store.selectFilter(filter)
                 } label: {
                     Text(filter.title)
                         .font(.system(size: 10.5, weight: isSelected ? .semibold : .regular))
@@ -160,10 +160,12 @@ struct ClipboardPanelView: View {
     }
 
     private func rowGroup(_ items: [ClipItem]) -> some View {
-        LazyVStack(spacing: PanelMetrics.rowGap) {
+        let query = ClipSearchEngine.parseQuery(store.searchQuery).textQuery
+        return LazyVStack(spacing: PanelMetrics.rowGap) {
             ForEach(items) { item in
                 ClipRowView(
                     item: item,
+                    query: query,
                     isSelected: store.selectedID == item.id,
                     pastePlainByDefault: model.pastePlainByDefault,
                     sourceAppIcon: model.sourceAppIcon(for: item.sourceBundleID),
@@ -171,6 +173,7 @@ struct ClipboardPanelView: View {
                     queuePosition: store.pasteQueuePosition(of: item.id),
                     cachedThumbnail: model.cachedThumbnail(for: item),
                     loadThumbnail: { await model.loadThumbnail(for: item) },
+                    onRowHover: { model.onRowHover(item.id, $0) },
                     onActivate: { plain in model.paste(item, plainTextOnly: plain) },
                     onTransform: { transform in model.transformPaste(item, transform: transform) },
                     onOpenExternal: { model.openExternal(item) },

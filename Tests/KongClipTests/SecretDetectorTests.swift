@@ -56,6 +56,56 @@ import Testing
         #expect(SecretDetector.containsSecret(twoURLs))
     }
 
+    @Test @MainActor func screeningRejectsSecretsAndFailuresBeforeWriting() throws {
+        let directory = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let persistence = HistoryPersistence(storageDirectory: directory)
+        let store = ClipStore(persistence: persistence, persistSynchronously: false)
+        var settings = SettingsSnapshot()
+        settings.screenImagesBeforeSaving = true
+        store.applySettings(settings)
+        store.isQueueCaptureEnabled = true
+        let snapshot = PasteboardSnapshot(types: ["public.png"], imageData: samplePNG())
+        var clip = try #require(store.classifier.classify(snapshot))
+        guard case .image(let filename, _, _, _, _) = clip.kind else {
+            Issue.record("Expected an image")
+            return
+        }
+        #expect(!store.capture(snapshot, changeCount: 1))
+        let secret = String(repeating: "x", count: 16_001) + " AKIAIOSFODNN7EXAMPLE"
+        for result: String? in [secret, nil] {
+            clip.screenImage { _ in result }
+            store.ingest(clip, sourceBundleID: nil)
+            store.flushPersistence()
+            #expect(store.items.isEmpty)
+            #expect(store.pasteQueue.isEmpty)
+            #expect(store.pendingImageBytes(for: filename) == nil)
+            #expect(!FileManager.default.fileExists(atPath: persistence.historyURL.path))
+            #expect(!FileManager.default.fileExists(atPath: persistence.imageURL(for: filename).path))
+        }
+    }
+
+    @Test @MainActor func cleanImageReusesScanAndRespectsIndexing() throws {
+        for indexing in [true, false] {
+            let store = ClipStore(persistence: nil)
+            var settings = SettingsSnapshot()
+            settings.screenImagesBeforeSaving = true
+            settings.ocrImages = indexing
+            store.applySettings(settings)
+            store.onImageIngested = { _, _ in Issue.record("Unexpected second OCR pass") }
+            let snapshot = PasteboardSnapshot(types: ["public.png"], imageData: samplePNG())
+            var clip = try #require(store.classifier.classify(snapshot))
+            clip.screenImage { _ in "" }
+            store.ingest(clip, sourceBundleID: nil)
+            #expect(store.items.count == 1)
+            #expect(store.items.first?.ocrText == nil)
+            clip.screenImage { _ in "Invoice" }
+            store.ingest(clip, sourceBundleID: nil)
+            #expect(store.items.count == 1)
+            #expect(store.items.first?.ocrText == (indexing ? "Invoice" : nil))
+        }
+    }
+
     @Test @MainActor func ocrUpdateRefusesSecretTextWhenPolicyEnabled() {
         let store = ClipStore(persistence: nil)
         let img = ClipItem(

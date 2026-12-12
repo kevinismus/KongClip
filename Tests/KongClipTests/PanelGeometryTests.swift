@@ -20,6 +20,19 @@ struct PanelGeometryTests {
         #expect(frame.size == size)
     }
 
+    @Test func previewGapCoversBothSidesAndLowerRows() {
+        let panel = CGRect(x: 400, y: 100, width: 320, height: 390)
+        for x in [52, 728] {
+            let preview = CGRect(x: x, y: 200, width: 340, height: 290)
+            let gap = PanelGeometry.previewGap(panel: panel, preview: preview)
+            let edge = preview.midX < panel.midX ? panel.minX : panel.maxX
+            #expect(gap.contains(CGPoint(x: edge, y: 110)))
+            #expect(gap.contains(CGPoint(x: edge + 4, y: 280)))
+            #expect(!gap.contains(CGPoint(x: panel.midX, y: 280)))
+            #expect(!gap.contains(CGPoint(x: edge, y: 550)))
+        }
+    }
+
     @Test func centeredFrameSitsInUpperThird() {
         let frame = PanelGeometry.centeredFrame(size: CGSize(width: 300, height: 320), visibleFrame: visible)
         #expect(frame.midX == visible.midX)

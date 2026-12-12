@@ -80,6 +80,7 @@ final class OCRService {
         activeWaiters = job.waiters
         workerTask = Task.detached(priority: job.waiters.isEmpty ? .utility : .userInitiated) { [weak self] in
             let recognized = Task.isCancelled ? nil : Self.performOCR(imageData: job.imageData, imageURL: job.imageURL)
+                .map { String($0.prefix(Self.maxRecognizedChars)) }
             await MainActor.run { [weak self] in
                 guard let self else { return }
                 let waiters = self.activeWaiters
@@ -97,7 +98,7 @@ final class OCRService {
         }
     }
 
-    private nonisolated static func performOCR(imageData: Data?, imageURL: URL?) -> String? {
+    nonisolated static func performOCR(imageData: Data?, imageURL: URL?) -> String? {
         let handler: VNImageRequestHandler
         if let imageData {
             handler = VNImageRequestHandler(data: imageData, options: [:])
@@ -118,10 +119,8 @@ final class OCRService {
             return nil
         }
 
-        guard let observations = request.results, !observations.isEmpty else { return nil }
+        guard let observations = request.results else { return nil }
         let lines = observations.compactMap { $0.topCandidates(1).first?.string }
-        let joined = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !joined.isEmpty else { return nil }
-        return joined.count > maxRecognizedChars ? String(joined.prefix(maxRecognizedChars)) : joined
+        return lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
